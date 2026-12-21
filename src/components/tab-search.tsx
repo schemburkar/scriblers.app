@@ -10,7 +10,7 @@ interface TabMatch {
   id: string;
   name: string;
   path?: string;
-  match?: { start: number; end: number; text: string; preview: string };
+  match?: { start: number; end: number; text: string; before: string; after: string };
 }
 
 const querySearchDelay = 180;
@@ -115,9 +115,9 @@ export function TabSearch({
           const end = start + match[0].length;
           const from = Math.max(0, start - 45);
           const to = Math.min(content.length, end + 65);
-          const preview = (from > 0 ? "…" : "") + content.slice(from, to) +
-            (to < content.length ? "…" : "");
-          results.push({ id: tab.id, name, path: tab.path, match: { start, end, text: match[0], preview } });
+          const before = (from > 0 ? "…" : "") + content.slice(from, start);
+          const after = content.slice(end, to) + (to < content.length ? "…" : "");
+          results.push({ id: tab.id, name, path: tab.path, match: { start, end, text: match[0], before, after } });
         } else if (pattern.test(name)) {
           results.push({ id: tab.id, name, path: tab.path });
         }
@@ -222,7 +222,13 @@ export function TabSearch({
                   <span className="truncate font-medium">{result.name}</span>
                   {result.path && <span className="truncate text-xs text-muted-foreground">{result.path}</span>}
                   {result.match && (
-                    <span className="line-clamp-2 break-all text-xs text-muted-foreground">{result.match.preview}</span>
+                    <span className="line-clamp-2 break-all text-xs text-muted-foreground">
+                      {result.match.before}
+                      <mark className="rounded-sm bg-amber-200 text-amber-950 dark:bg-amber-300/25 dark:text-amber-100">
+                        {result.match.text}
+                      </mark>
+                      {result.match.after}
+                    </span>
                   )}
                 </button>
               </li>
