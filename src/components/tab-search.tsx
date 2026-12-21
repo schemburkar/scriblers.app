@@ -10,8 +10,11 @@ interface TabMatch {
   id: string;
   name: string;
   path?: string;
-  match?: { start: number; end: number; preview: string };
+  match?: { start: number; end: number; text: string; preview: string };
 }
+
+const searchDelay = 180;
+const normalizedCacheBudget = 512 * 1024;
 
 export function TabSearch({
   open,
@@ -22,10 +25,22 @@ export function TabSearch({
 }) {
   const { tabs, currentId, selectTab } = useTabs();
   const [query, setQuery] = useState("");
-  const [matches, setMatches] = useState<TabMatch[]>([]);
+  const [results, setResults] = useState<{ query: string; tabs: typeof tabs; matches: TabMatch[] } | null>(null);
   const [chosen, setChosen] = useState<TabMatch | null>(null);
   const activeTab = tabs.get(currentId);
   const input = useRef<HTMLInputElement>(null);
+  const normalized = useRef(new Map<string, { source: string; text: string }>());
+  const term = query.trim();
+  const currentResults = results?.query === term && results.tabs === tabs ? results : null;
+  const matches = currentResults?.matches ?? [];
+
+  useEffect(() => {
+    if (!open) {
+      normalized.current.clear();
+      setResults(null);
+      setChosen(null);
+    }
+  }, [open]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -44,13 +59,38 @@ export function TabSearch({
   }, [open]);
 
   useEffect(() => {
-    setMatches([]);
-    if (!open || !query.trim()) return;
-    const pattern = new RegExp(query.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+    if (!open || !term) return;
+    const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
     let cancelled = false;
+
+    function normalize(id: string, source: string, cacheable: boolean) {
+      if (!source.includes("\r")) return source;
+      const existing = normalized.current.get(id);
+      if (cacheable && existing?.source === source) return existing.text;
+      const text = source.replace(/\r\n?/g, "\n");
+      if (cacheable && source.length + text.length <= normalizedCacheBudget) {
+        const cache = normalized.current;
+        let used = source.length + text.length;
+        for (const [key, value] of cache) {
+          if (tabs.get(key)?.content !== value.source || key === id) cache.delete(key);
+          else used += value.source.length + value.text.length;
+        }
+        for (const [key, value] of cache) {
+          if (used <= normalizedCacheBudget) break;
+          cache.delete(key);
+          used -= value.source.length + value.text.length;
+        }
+        cache.set(id, { source, text });
+      }
+      return text;
+    }
+
     async function search() {
       const results: TabMatch[] = [];
+      let scanned = 0;
       for (const tab of tabs.values()) {
+        if (scanned++ % 12 === 11) await new Promise((resume) => setTimeout(resume, 0));
+        if (cancelled) return;
         let source = tab.content;
         if (source === null && tab.path) {
           try {
@@ -62,7 +102,7 @@ export function TabSearch({
         if (cancelled) return;
         const name = tab.name || "Untitled";
         // Textarea selection offsets use LF even when the file uses CRLF.
-        const content = (source ?? "").replace(/\r\n?/g, "\n");
+        const content = normalize(tab.id, source ?? "", tab.content !== null);
         const match = pattern.exec(content);
         if (match) {
           const start = match.index;
@@ -71,16 +111,19 @@ export function TabSearch({
           const to = Math.min(content.length, end + 65);
           const preview = (from > 0 ? "…" : "") + content.slice(from, to) +
             (to < content.length ? "…" : "");
-          results.push({ id: tab.id, name, path: tab.path, match: { start, end, preview } });
+          results.push({ id: tab.id, name, path: tab.path, match: { start, end, text: match[0], preview } });
         } else if (pattern.test(name)) {
           results.push({ id: tab.id, name, path: tab.path });
         }
       }
-      if (!cancelled) setMatches(results);
+      if (!cancelled) setResults({ query: term, tabs, matches: results });
     }
-    void search();
-    return () => { cancelled = true; };
-  }, [open, query, tabs]);
+    const timer = setTimeout(() => { void search(); }, searchDelay);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, term, tabs]);
 
   function choose(result: TabMatch) {
     setChosen(result);
@@ -88,11 +131,15 @@ export function TabSearch({
   }
 
   useLayoutEffect(() => {
-    if (!chosen || chosen.id !== currentId || activeTab?.content == null) return;
+    if (!chosen || chosen.id !== currentId) return;
+    if (activeTab?.content == null) {
+      if (!activeTab || activeTab.state === "error") setChosen(null);
+      return;
+    }
     setChosen(null);
     const editor = TextAreaElement();
     if (editor?.dataset.tabId !== chosen.id) return;
-    if (!chosen.match) {
+    if (!chosen.match || editor.value.slice(chosen.match.start, chosen.match.end) !== chosen.match.text) {
       editor.focus();
       return;
     }
@@ -112,7 +159,7 @@ export function TabSearch({
     editor.after(measure);
     editor.scrollTop = Math.max(0, measure.scrollHeight - editor.clientHeight / 2);
     measure.remove();
-  }, [chosen, currentId, activeTab?.content]);
+  }, [chosen, currentId, activeTab]);
 
   function close() {
     onOpenChange(false);
@@ -149,7 +196,7 @@ export function TabSearch({
           }}
         />
         <p className="min-h-4 text-xs text-muted-foreground" role="status">
-          {query.trim() && (matches.length === 0 ? "No matching tabs" : matches.length + " matching " +
+          {term && (!currentResults ? "Searching…" : matches.length === 0 ? "No matching tabs" : matches.length + " matching " +
             (matches.length === 1 ? "tab" : "tabs"))}
         </p>
       </div>
