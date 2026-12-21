@@ -1,9 +1,10 @@
 export const TextAreaClassName = "textarea";
-export const TextAreaElement = (): HTMLTextAreaElement =>
-  document.querySelector(`[data-active].${TextAreaClassName}`)!;
+export const TextAreaElement = () =>
+  document.querySelector<HTMLTextAreaElement>(`[data-active].${TextAreaClassName}`);
 
 export const getSelection = () => {
   const textarea = TextAreaElement();
+  if (!textarea) return [0, 0];
 
   const start = textarea.getAttribute("selectionStart");
   const end = textarea.getAttribute("selectionEnd");
@@ -15,6 +16,7 @@ export const getSelection = () => {
 
 export const setSelection = (start: number, end: number) => {
   const textarea = TextAreaElement();
+  if (!textarea) return;
 
   textarea.setSelectionRange(start, end);
   textarea.setAttribute("selectionStart", `${start}`);

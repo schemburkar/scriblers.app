@@ -107,6 +107,7 @@ export const MenuBar = ({
 
   const copy = async () => {
     const textarea = TextAreaElement();
+    if (!textarea) return;
     const [start, end] = getSelection();
     const selectedText = textarea.value.substring(start, end);
 
@@ -116,10 +117,11 @@ export const MenuBar = ({
   };
 
   const paste = async () => {
-    const copiedText = await readText();
-    if (!copiedText) return;
-
     const textarea = TextAreaElement();
+    if (!textarea) return;
+    const copiedText = await readText();
+    if (!copiedText || textarea !== TextAreaElement()) return;
+
     const [start, end] = getSelection();
 
     const newValue = `${textarea.value.substring(0, +start)}${copiedText}${textarea.value.substring(+end)}`;
@@ -131,6 +133,7 @@ export const MenuBar = ({
 
   const cut = async () => {
     const textarea = TextAreaElement();
+    if (!textarea) return;
 
     const [start, end] = getSelection();
 
@@ -138,6 +141,7 @@ export const MenuBar = ({
 
     if (selectedText) {
       await writeText(selectedText);
+      if (textarea !== TextAreaElement()) return;
       const newValue = `${textarea.value.substring(0, start)}${textarea.value.substring(end)}`;
       text(currentId!, newValue, undefined, true);
 
@@ -147,7 +151,7 @@ export const MenuBar = ({
 
   const selectAll = () => {
     const textarea = TextAreaElement();
-    setSelection(0, textarea.value.length);
+    if (textarea) setSelection(0, textarea.value.length);
   };
 
   const activeTab = getActiveTab();
