@@ -68,7 +68,7 @@ Create a production-ready, minified bundle:
  npm run tauri build
 ```
 
-The installers will be located in `src-tauri/target/release/bundle/`.
+On Windows, the MSI installer is written to `src-tauri/target/release/bundle/msi/`.
 
 
 
