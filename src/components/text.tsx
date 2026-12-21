@@ -1,4 +1,4 @@
-import { CircleSmallIcon, ZoomInIcon, ZoomOutIcon } from "lucide-react";
+import { ZoomInIcon, ZoomOutIcon } from "lucide-react";
 import { useTabs } from "./tab-provider";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
@@ -28,6 +28,8 @@ export const Text = () => {
 
   if (!activeTab) return null;
   const { name, path, state } = activeTab;
+  const saveLabel = state === "error" ? "Unavailable" : state === "modified" ? "Edited" :
+    state === "new" ? "New" : ready ? "Saved" : "Loading";
 
   return (
     <>
@@ -101,48 +103,30 @@ export const Text = () => {
           {state === "error" ? "Could not load this file. Use Reload to try again." : "Loading file…"}
         </div>
       )}
-      <footer className="bg-accent text-xs flex py-0.5 px-1 gap-2   ">
-        <span>
-          <pre>
-            {activeTab.content === null ? "" :
-              activeTab.content.split("\n").length + " lines " + activeTab.content.length + " chars"}
-          </pre>
-        </span>
-        <span className="border-r border-r-secondary-foreground/50 h-full" />
-        <span title={name}>
-          <pre>{name}</pre>
-        </span>
-        <span className="border-r border-r-secondary-foreground/50 h-full" />
-        {!!path && (
-          <>
-            <span className="min-w-0 shrink truncate" title={path}>
-              <pre className="truncate">{path}</pre>
-            </span>
-            <span className="border-r border-r-secondary-foreground/50 h-full" />
-          </>
+      <footer className="flex min-w-0 shrink-0 items-center gap-3 border-t bg-background px-2 py-0.5 text-xs">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="min-w-0 max-w-[60%] truncate font-semibold" title={path || name}>{name}</span>
+          <span className={cn(
+            "flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-medium",
+            state === "modified" ? "bg-amber-500/15 text-amber-800 dark:text-amber-200" :
+            state === "new" ? "bg-sky-500/15 text-sky-800 dark:text-sky-200" :
+            state === "error" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground",
+          )}>
+            <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
+            {saveLabel}
+          </span>
+          {path && <span className="min-w-0 truncate text-[11px] text-muted-foreground" title={path}>{path}</span>}
+        </div>
+        {activeTab.content !== null && (
+          <span className="min-w-0 max-w-[28%] truncate whitespace-nowrap text-[11px] tabular-nums text-muted-foreground">
+            {activeTab.content.split("\n").length} lines · {activeTab.content.length} chars
+          </span>
         )}
-        <span>
-          <pre className="flex items-center">
-            {state == "modified" ? (
-              <CircleSmallIcon className="fill-amber-300  stroke-1 stroke-amber-500 size-4 inline" />
-            ) : state == "new" ? (
-              <CircleSmallIcon className="fill-lime-300 stroke-1 stroke-lime-600 size-4 inline" />
-            ) : null}
-            {state === "error" ? "Unavailable" : state === "modified" ? "Edited" : state === "new" ? "New" : "Saved"}
-          </pre>
-        </span>
-        <span className="border-r border-r-secondary-foreground/50 h-full" />
-        <span className="grow min-w-2" />
-        <span className="border-r border-r-secondary-foreground/50 h-full" />
-        <Button className="size-4" variant={"ghost"} onClick={zoomOut}>
-          <ZoomOutIcon />
-        </Button>
-        <span>
-          <pre>{zoom}</pre>
-        </span>
-        <Button className="size-4" variant={"ghost"} onClick={zoomIn}>
-          <ZoomInIcon />
-        </Button>
+        <div className="flex shrink-0 items-center gap-1 border-l pl-2 text-muted-foreground">
+          <Button className="size-6" variant="ghost" aria-label="Zoom out" onClick={zoomOut}><ZoomOutIcon /></Button>
+          <span className="min-w-[4ch] text-center text-[11px] tabular-nums">{zoom}%</span>
+          <Button className="size-6" variant="ghost" aria-label="Zoom in" onClick={zoomIn}><ZoomInIcon /></Button>
+        </div>
       </footer>
     </>
   );

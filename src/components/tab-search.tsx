@@ -186,7 +186,7 @@ export function TabSearch({
         if (event.key === "Escape" && !event.nativeEvent.isComposing) close();
       }}
     >
-      <div className="space-y-2 p-3">
+      <div className="space-y-2 border-b border-border/70 px-4 pt-3 pb-2">
         <div className="flex items-center justify-between gap-2">
           <h2 id="tab-search-heading" className="text-sm font-medium">Search Open Tabs</h2>
           <Button variant="ghost" size="icon-sm" aria-label="Close search" onClick={close}>
@@ -211,18 +211,18 @@ export function TabSearch({
         </p>
       </div>
         {matches.length > 0 && (
-          <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-3">
+          <ul className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 py-2">
             {matches.map((result) => (
               <li key={result.id}>
                 <button
                   type="button"
-                  className="grid w-full gap-1 rounded-md p-2 text-left text-sm hover:bg-accent focus-visible:bg-accent"
+                  className="grid w-full gap-1 rounded-md px-3 py-2.5 text-left text-sm hover:bg-accent focus-visible:bg-accent"
                   onClick={() => choose(result)}
                 >
-                  <span className="truncate font-medium">{result.name}</span>
-                  {result.path && <span className="truncate text-xs text-muted-foreground">{result.path}</span>}
+                  <span className="truncate font-semibold">{result.name}</span>
+                  {result.path && <span className="truncate text-[11px] text-muted-foreground" title={result.path}>{result.path}</span>}
                   {result.match && (
-                    <span className="line-clamp-2 break-all text-xs text-muted-foreground">
+                    <span className="mt-0.5 line-clamp-2 wrap-anywhere text-xs leading-relaxed text-muted-foreground">
                       {result.match.before}
                       <mark className="rounded-sm bg-amber-200 text-amber-950 dark:bg-amber-300/25 dark:text-amber-100">
                         {result.match.text}
