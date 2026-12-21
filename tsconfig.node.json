@@ -5,8 +5,8 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "allowSyntheticDefaultImports": true,
+    "rewriteRelativeImportExtensions": true,
 
-    "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"],
     },

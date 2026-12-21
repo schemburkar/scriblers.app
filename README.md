@@ -31,9 +31,9 @@ Scriblers is a blazing-fast, lightweight tabbed notepad application built with *
 
 ### Prerequisites
 
-Ensure you have the following installed for 2025 development standards:
-- **Node.js**: `v20.x` or later
-- **Rust**: `v1.75.x` or later (via rustup)
+Install the following development tools:
+- **Node.js**: `20.19+` on Node 20, or `22.12+`
+- **Rust**: current stable toolchain (via rustup)
 - **System Build Tools**: Follow the [Tauri Setup Guide](https://v2.tauri.app/start/prerequisites/) for your specific OS.
 
 ### Installation
