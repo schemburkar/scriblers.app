@@ -37,7 +37,6 @@ export function TabSearch({
   useEffect(() => {
     if (!open) {
       normalized.current.clear();
-      setResults(null);
       setChosen(null);
     }
   }, [open]);
@@ -59,6 +58,7 @@ export function TabSearch({
   }, [open]);
 
   useEffect(() => {
+    setResults(null);
     if (!open || !term) return;
     const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
     let cancelled = false;
