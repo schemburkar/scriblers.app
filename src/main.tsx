@@ -1,8 +1,13 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import App from "./App";
-import { WebRouter } from "./web/router";
+const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>{__IS_WEB__ ? <WebRouter /> : <App />}</React.StrictMode>,
-);
+if (__IS_WEB__) {
+  void import("./web/router").then(({ WebRouter }) => {
+    root.render(<React.StrictMode><WebRouter /></React.StrictMode>);
+  });
+} else {
+  void import("./App").then(({ default: App }) => {
+    root.render(<React.StrictMode><App /></React.StrictMode>);
+  });
+}
