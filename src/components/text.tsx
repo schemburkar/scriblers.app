@@ -125,9 +125,9 @@ export const Text = () => {
           </span>
         )}
         <div className="flex shrink-0 items-center gap-1 border-l pl-2 text-muted-foreground">
-          <Button className="size-6" variant="ghost" aria-label="Zoom out" onClick={zoomOut}><ZoomOutIcon /></Button>
+          <Button className="size-4" variant="ghost" aria-label="Zoom out" onClick={zoomOut}><ZoomOutIcon /></Button>
           <span className="min-w-[4ch] text-center text-[11px] tabular-nums">{zoom}%</span>
-          <Button className="size-6" variant="ghost" aria-label="Zoom in" onClick={zoomIn}><ZoomInIcon /></Button>
+          <Button className="size-4" variant="ghost" aria-label="Zoom in" onClick={zoomIn}><ZoomInIcon /></Button>
         </div>
       </footer>
     </>
