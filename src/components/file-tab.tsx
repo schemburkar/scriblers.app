@@ -31,7 +31,7 @@ import {
 import { MenubarShortcut } from "./ui/menubar";
 import { useEvents } from "@/lib/events";
 import { Dialog, DialogTrigger } from "./ui/dialog";
-import { RenameFile } from "./rename-dialog";
+import { RenameTabDialog } from "./rename-dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 export const FileTab = ({ item, index }: { item: Tab; index: number }) => {
@@ -118,8 +118,8 @@ export const FileTab = ({ item, index }: { item: Tab; index: number }) => {
             </ContextMenuItem>
             <ContextMenuSeparator />
             <DialogTrigger asChild>
-              <ContextMenuItem disabled={!item.path}>
-                <FileEdit /> Rename
+              <ContextMenuItem>
+                <FileEdit /> {item.path ? "Rename File" : "Rename Tab"}
               </ContextMenuItem>
             </DialogTrigger>
             <ContextMenuItem disabled={!item.path} onClick={reloadFile}>
@@ -146,7 +146,7 @@ export const FileTab = ({ item, index }: { item: Tab; index: number }) => {
               ) : null}
             </ContextMenuItem>
           </ContextMenuContent>
-          <RenameFile name={item.name} onSubmit={(n) => rename(currentId, n)} />
+          <RenameTabDialog name={item.name} hasPath={!!item.path} onSubmit={(n) => rename(item.id, n)} />
         </Dialog>
       </ContextMenu>
     </Tooltip>

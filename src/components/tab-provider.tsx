@@ -322,8 +322,18 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
   };
 
   const rename = async (id: string, name: string) => {
-    var existingTab = tabs.get(id);
-    if (!existingTab || !existingTab.path) return;
+    const existingTab = tabs.get(id);
+    if (!existingTab) return;
+
+    if (!existingTab.path) {
+      setTabs((prev) => {
+        const draft = prev.get(id);
+        if (!draft || draft.path) return prev;
+        return new Map(prev).set(id, { ...draft, name });
+      });
+      await set(id, { name, content: existingTab.content });
+      return;
+    }
 
     var newPath = await join(await dirname(existingTab.path), name);
     var tab = { ...existingTab, name: name, path: newPath };

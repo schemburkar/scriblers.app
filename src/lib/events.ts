@@ -24,7 +24,11 @@ export const useEvents = () => {
           await writeTextFile(path, content);
           saveFile();
         } else {
-          onSaveFileDialog(content, (name, path) => saveAsFile(name, path));
+          await onSaveFileDialog(
+            content,
+            (name, path) => saveAsFile(name, path),
+            path ? undefined : activeTab.name,
+          );
         }
 
         // You can use the file object to read its content

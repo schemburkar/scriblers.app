@@ -56,10 +56,16 @@ export const onOpenFileDialog = async (
 export const onSaveFileDialog = async (
   content: string,
   callback: (name: string, path: string) => void,
+  draftTitle?: string,
 ) => {
   try {
+    const fileName = draftTitle?.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[ .]+$/, "");
+    const defaultPath = fileName && /^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(\.|$)/i.test(fileName)
+      ? "_" + fileName
+      : fileName || undefined;
     const filePath = await save({
       filters: filters,
+      defaultPath,
     });
     if (filePath) {
       await writeTextFile(filePath, content);

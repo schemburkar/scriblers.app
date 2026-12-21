@@ -51,16 +51,18 @@ import {
   DialogDescription,
 } from "./ui/dialog";
 import { useEvents } from "@/lib/events";
-import { RenameFile } from "./rename-dialog";
+import { RenameTabDialog } from "./rename-dialog";
 import { UpdaterDialog } from "./updater-dialog";
 export const MenuBar = ({
   title,
   header,
   children,
+  onSearchTabs,
 }: {
   title: ReactNode;
   header?: ReactNode;
   children: ReactNode;
+  onSearchTabs: () => void;
 }) => {
   const {
     getActiveTab,
@@ -169,9 +171,9 @@ export const MenuBar = ({
             <MenubarSeparator />
             <>
               <DialogTrigger asChild>
-                <MenubarItem disabled={!path}>
+                <MenubarItem>
                   <FileEdit />
-                  Rename
+                  {path ? "Rename File" : "Rename Tab"}
                 </MenubarItem>
               </DialogTrigger>
             </>
@@ -199,7 +201,7 @@ export const MenuBar = ({
               <XCircleIcon /> Close window
             </MenubarItem>
           </MenubarContent>
-          <RenameFile name={name} onSubmit={(n) => rename(currentId, n)} />
+          <RenameTabDialog name={name} hasPath={!!path} onSubmit={(n) => rename(currentId, n)} />
         </Dialog>
       </MenubarMenu>
 
@@ -211,6 +213,9 @@ export const MenuBar = ({
           <MenubarItem onClick={paste}>Paste</MenubarItem>
           <MenubarSeparator />
           <MenubarItem disabled>Find</MenubarItem>
+          <MenubarItem onSelect={onSearchTabs}>
+            Search Open Tabs<MenubarShortcut>Ctrl + Shift + F</MenubarShortcut>
+          </MenubarItem>
           <MenubarItem onClick={selectAll}>Select All</MenubarItem>
         </MenubarContent>
       </MenubarMenu>

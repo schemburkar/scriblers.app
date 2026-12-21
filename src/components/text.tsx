@@ -44,9 +44,12 @@ export const Text = () => {
               }}
               onFocusCapture={(e) => {
                 const el = e.currentTarget;
-                const start = el.getAttribute("selectionStart");
-                const end = el.getAttribute("selectionEnd");
-                start && end && setTimeout(() => el.setSelectionRange(+start, +end), 5);
+                setTimeout(() => {
+                  if (document.activeElement !== el) return;
+                  const start = el.getAttribute("selectionStart");
+                  const end = el.getAttribute("selectionEnd");
+                  if (start !== null && end !== null) el.setSelectionRange(+start, +end);
+                }, 5);
               }}
               spellCheck={spellCheck}
               onKeyDown={(e) => {
@@ -80,7 +83,7 @@ export const Text = () => {
                 wordWrap ? "whitespace-normal" : " whitespace-pre",
                 "dark:bg-background/85 rounded-none focus-visible:ring-[1px]  border-none focus-visible:ring-secondary-foreground/50 ",
                 "selection:bg-blue-100 dark:selection:bg-sky-800 ",
-                " resize-none font-mono flex overflow-auto p-2  m-0.5 h-full content-div w-[calc(100dvw-var(--sidebar-width))] group-has-data-[state='collapsed']/root:w-[calc(100dvw-var(--sidebar-width-icon))] ",
+                  " resize-none font-mono flex overflow-auto p-2 m-0.5 h-full content-div w-[calc(100%-0.25rem)] ",
               )}
             />
           </Activity>

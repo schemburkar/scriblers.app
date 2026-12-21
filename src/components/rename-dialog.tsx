@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "./ui/button";
 import {
   DialogClose,
@@ -8,97 +8,53 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 import { Input } from "./ui/input";
-import { basename } from "@tauri-apps/api/path";
 
-export const RenameFile = ({
+function validateName(name: string, hasPath: boolean) {
+  if (!name.trim()) return hasPath ? "Enter a file name." : "Enter a tab name.";
+  if (!hasPath) return;
+  if (/[<>:"/\\|?*\x00-\x1f]/.test(name)) return "The file name contains invalid characters.";
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(\.|$)/i.test(name)) {
+    return "This file name is reserved by the system.";
+  }
+  if (/[ .]$/.test(name)) return "A file name cannot end with a space or dot.";
+}
+
+export const RenameTabDialog = ({
   name: initialName,
+  hasPath,
   onSubmit,
 }: {
   name?: string;
+  hasPath: boolean;
   onSubmit: (name: string) => void;
 }) => {
-  const [name, setName] = useState<string>(initialName || "");
-  const [error, setError] = useState<string | undefined>(undefined);
-
-  // Reset state when dialog opens with a new name
-  useEffect(() => {
-    if (initialName) {
-      setName(initialName);
-      setError(undefined);
-    }
-  }, [initialName]);
-
-  const validate = async (input: string) => {
-    if (!input.trim()) return "File name cannot be empty.";
-
-    // 1. Path Traversal & Basic Flattening
-    const fileNameOnly = await basename(input);
-
-    // 2. Windows Reserved Names
-    const reservedNames = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
-    if (reservedNames.test(fileNameOnly)) return "System reserved name.";
-
-    // 3. Illegal Characters
-    if (/[<>:"/\\|?*\x00-\x1f]/.test(fileNameOnly)) {
-      return 'Contains invalid characters (<>:"/\\|?*)';
-    }
-
-    // 4. Windows trailing restrictions
-    if (/[ .]+$/.test(fileNameOnly)) return "Cannot end with a space or dot.";
-
-    if (input !== fileNameOnly) return "File name should not be a path";
-
-    return undefined; // Valid
-  };
-
-  // Real-time validation
-  useEffect(() => {
-    const handler = setTimeout(async () => {
-      const err = await validate(name);
-      setError(err);
-    }, 100); // Debounce to avoid flickering
-    return () => clearTimeout(handler);
-  }, [name]);
-
-  const handleSubmit = async () => {
-    const err = await validate(name);
-    if (!err) {
-      onSubmit(name);
-    } else {
-      setError(err);
-    }
-  };
+  const [name, setName] = useState(initialName || "");
+  const nextName = hasPath ? name : name.trim();
+  const error = validateName(nextName, hasPath);
 
   return (
-    <DialogContent>
+    <DialogContent onOpenAutoFocus={() => setName(initialName || "")}>
       <DialogHeader>
-        <DialogTitle>Rename File: {initialName}</DialogTitle>
+        <DialogTitle>{hasPath ? "Rename File" : "Rename Tab"}</DialogTitle>
       </DialogHeader>
 
-      <div className="flex flex-col gap-2 ">
-        <label className="text-xs">File Name</label>
+      <label className="flex flex-col gap-2 text-xs">
+        {hasPath ? "File name" : "Tab name"}
         <Input
           value={name}
           className="text-xs!"
           aria-invalid={!!error}
-          aria-errormessage={error}
-          onChange={(e) => setName(e.currentTarget.value)}
-          autoFocus
+          onChange={(event) => setName(event.currentTarget.value)}
         />
-        <div className="h-5">
-          {error && (
-            <p className="text-xs text-destructive animate-in fade-in slide-in-from-top-1">
-              {error}
-            </p>
-          )}
-        </div>
-      </div>
+        {error && <span className="text-destructive">{error}</span>}
+      </label>
+
       <DialogFooter>
-        <DialogClose>
+        <DialogClose asChild>
           <Button
             className="text-xs"
-            disabled={!!error || !name || name === initialName}
-            onClick={handleSubmit}
+            disabled={!!error || nextName === initialName}
+            onClick={() => onSubmit(nextName)}
           >
             Rename
           </Button>
