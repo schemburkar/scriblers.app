@@ -106,7 +106,7 @@ export const Text = () => {
       <footer className="flex min-w-0 shrink-0 items-center gap-3 border-t bg-background px-2 py-0.5 text-xs">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="min-w-0 max-w-[60%] truncate font-semibold" title={path || name}>{name}</span>
-          <span className="flex shrink-0 items-center gap-1 rounded-sm bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+          <span className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-muted-foreground">
             <span
               className={cn(
                 "size-1.5 rounded-full",
