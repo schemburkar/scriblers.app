@@ -1,4 +1,5 @@
 import { LazyStore } from "@tauri-apps/plugin-store";
+import type { SidebarEntry } from "./tab-groups";
 
 export const loadStore = <T>(storeName: string) => {
   const store = new LazyStore(storeName);
@@ -36,6 +37,7 @@ type Settings = {
 type FileOrder = {
   order: string[]
   selected: string
+  sidebar: SidebarEntry[]
 };
 
 export const OpenFileStore = () => loadStore<OpenFile>("openFiles.json");

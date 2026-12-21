@@ -4,7 +4,6 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarMenu,
   SidebarProvider,
   SidebarRailToggle,
 } from "./sidebar";
@@ -20,12 +19,18 @@ import {
 } from "lucide-react";
 
 import { useTabs } from "@/components/tab-provider";
-import { FileTab } from "./file-tab";
+import { TabGroupList } from "./tab-group-list";
 import { ButtonGroup } from "./ui/button-group";
 import { onOpenFileDialog } from "@/lib/file-dialog-helper";
+import type { SidebarEntry } from "@/lib/tab-groups";
 
-export const Tabs = () => {
-  const { tabs, toggleTheme, newTab, openFile } = useTabs();
+export const Tabs = ({ newGroupRequest, showDragHandles, layout, onLayoutChange }: {
+  newGroupRequest: number;
+  showDragHandles: boolean;
+  layout: SidebarEntry[] | null;
+  onLayoutChange: (layout: SidebarEntry[]) => void;
+}) => {
+  const { toggleTheme, newTab, openFile } = useTabs();
 
   const onOpenFile = async () => {
     await onOpenFileDialog((name, data, path) => openFile(name, data, path));
@@ -54,13 +59,7 @@ export const Tabs = () => {
             </SidebarRailToggle>
 
             <SidebarGroupContent>
-              <SidebarMenu className="max-h-[calc(100vh-10.5rem)] group-data-[collapsible=icon]:max-h-[calc(100vh-12.5rem)] overflow-auto p-0.5">
-                {Array.from(tabs.keys()).map((key, index) => {
-                  const item = tabs.get(key);
-                  if (!item) return;
-                  return <FileTab key={key} item={item} index={index} />;
-                })}
-              </SidebarMenu>
+              <TabGroupList newGroupRequest={newGroupRequest} showDragHandles={showDragHandles} layout={layout} onLayoutChange={onLayoutChange} />
             </SidebarGroupContent>
             <ButtonGroup className="  rounded-md w-full group-data-[collapsible=icon]:flex-col font-normal bg-accent mt-2">
               <Button

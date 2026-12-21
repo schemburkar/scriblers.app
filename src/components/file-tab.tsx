@@ -1,10 +1,9 @@
 import {
   CircleSmallIcon,
   CopyIcon,
-  FileCodeIcon,
   FileEdit,
-  FileIcon,
-  FileJsonIcon,
+  FolderPlusIcon,
+  FolderIcon,
   RefreshCwIcon,
   SaveAll,
   SaveIcon,
@@ -26,6 +25,9 @@ import {
   ContextMenuItem,
   ContextMenuLabel,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "./ui/context-menu";
 import { MenubarShortcut } from "./ui/menubar";
@@ -33,8 +35,16 @@ import { useEvents } from "@/lib/events";
 import { Dialog, DialogTrigger } from "./ui/dialog";
 import { RenameTabDialog } from "./rename-dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { groupColors, type TabGroup } from "@/lib/tab-groups";
+import { TabFileIcon } from "./tab-file-icon";
 
-export const FileTab = ({ item, index }: { item: Tab; index: number }) => {
+export const FileTab = ({ item, group, groups, onMove, onCreateGroup }: {
+  item: Tab;
+  group?: TabGroup;
+  groups: TabGroup[];
+  onMove: (groupId?: string) => void;
+  onCreateGroup: () => void;
+}) => {
   const { currentId, selectTab, closeTab, duplicate, rename } = useTabs();
   const { onSaveFile, reloadFile, copyPath, copyName } = useEvents()!;
 
@@ -68,16 +78,9 @@ export const FileTab = ({ item, index }: { item: Tab; index: number }) => {
                 " border border-transparent rounded flex hover:[&_.badge]:hidden focus-within:[&_.badge]:hidden hover:[&_.close]:bg-accent focus-within:[&_.close]:bg-accent not-hover:not-focus-within:[&_.close]:hidden  hover:bg-accent/90",
                 item.id === currentId ? " border-border bg-accent" : "",
               )}
-              key={`${index}-${item.id}`}
             >
               <SidebarMenuButton className="text-xs rounded px-1! group-data-[collapsible=icon]:whitespace-nowrap group-data-[collapsible=icon]:overflow-hidden group-data-[collapsible=icon]:truncate">
-                {item.name.endsWith(".json") ? (
-                  <FileJsonIcon />
-                ) : item.name.endsWith(".xml") ? (
-                  <FileCodeIcon />
-                ) : (
-                  <FileIcon />
-                )}
+                <TabFileIcon name={item.name} color={group?.color} />
                 <span className="mr-2">{item.name}</span>
               </SidebarMenuButton>
               <SidebarMenuBadge className="badge">
@@ -97,7 +100,7 @@ export const FileTab = ({ item, index }: { item: Tab; index: number }) => {
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    closeTab(item.id, index);
+                    closeTab(item.id);
                   }}
                 >
                   <XIcon className="ml-1.5" />
@@ -116,6 +119,22 @@ export const FileTab = ({ item, index }: { item: Tab; index: number }) => {
               <SaveAll /> Save As{" "}
               <MenubarShortcut>Ctrl + Shift + S</MenubarShortcut>
             </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuSub>
+              <ContextMenuSubTrigger>Move to Group</ContextMenuSubTrigger>
+              <ContextMenuSubContent>
+                <ContextMenuItem onSelect={onCreateGroup}>
+                  <FolderPlusIcon /> New Group…
+                </ContextMenuItem>
+                {groups.filter(({ id }) => id !== group?.id).map((destination) => (
+                  <ContextMenuItem key={destination.id} onSelect={() => onMove(destination.id)}>
+                    <FolderIcon className={cn("fill-current", groupColors[destination.color])} />
+                    <span>{destination.name}</span>
+                  </ContextMenuItem>
+                ))}
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+            {group && <ContextMenuItem onSelect={() => onMove()}>Remove from Group</ContextMenuItem>}
             <ContextMenuSeparator />
             <DialogTrigger asChild>
               <ContextMenuItem>

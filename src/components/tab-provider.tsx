@@ -17,7 +17,7 @@ type TabContextProps = {
   theme: string | undefined | "light" | "dark";
   tabs: Map<string, Tab>;
   currentId: string;
-  newTab: () => void;
+  newTab: () => string;
   openFile: (name: string, content: string, path: string) => void;
   selectTab: (id: string) => void;
   text: (
@@ -152,7 +152,9 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
   }, []);
 
   const newTab = useCallback(() => {
-    _newTab(crypto.randomUUID());
+    const id = crypto.randomUUID();
+    void _newTab(id);
+    return id;
   }, [_newTab]);
 
   const openFile = useCallback(

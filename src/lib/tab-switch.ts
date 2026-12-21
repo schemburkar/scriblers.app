@@ -5,6 +5,7 @@ import { useEvents } from "./events";
 export const useTabSwitcher = (
   tabs: Map<string, Tab>,
   selectTab: (id: string) => void,
+  currentId: string,
 ) => {
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -15,8 +16,8 @@ export const useTabSwitcher = (
   const handleCycle = useCallback(() => {
     // setIsOpen(true);
     setHighlightedId((prev) => {
-      if (!prev) return tabIds[0] || null;
-      const currentIndex = tabIds.indexOf(prev);
+      if (!tabIds.length) return null;
+      const currentIndex = tabIds.indexOf(prev ?? currentId);
       const nextIndex = (currentIndex + 1) % tabIds.length;
       return tabIds[nextIndex];
     });
@@ -26,7 +27,7 @@ export const useTabSwitcher = (
         setIsOpen(true);
       }, 200); // 200ms delay before showing dialog
     }
-  }, [tabIds]);
+  }, [currentId, isOpen, tabIds]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -48,6 +49,7 @@ export const useTabSwitcher = (
         if (highlightedId) {
           selectTab(highlightedId);
         }
+        setHighlightedId(null);
         setIsOpen(false);
       }
     };

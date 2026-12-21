@@ -1,6 +1,7 @@
 import { Activity, ReactNode, useState } from "react";
 import {
   Menubar,
+  MenubarCheckboxItem,
   MenubarContent,
   MenubarItem,
   MenubarMenu,
@@ -19,7 +20,9 @@ import {
   DownloadIcon,
   FileEdit,
   FileIcon,
+  FolderPlusIcon,
   GlobeIcon,
+  GripVerticalIcon,
   KeyboardIcon,
   LetterTextIcon,
   PaletteIcon,
@@ -58,11 +61,17 @@ export const MenuBar = ({
   header,
   children,
   onSearchTabs,
+  onNewGroup,
+  showDragHandles,
+  onShowDragHandlesChange,
 }: {
   title: ReactNode;
   header?: ReactNode;
   children: ReactNode;
   onSearchTabs: () => void;
+  onNewGroup: () => void;
+  showDragHandles: boolean;
+  onShowDragHandlesChange: (visible: boolean) => void;
 }) => {
   const {
     getActiveTab,
@@ -157,6 +166,9 @@ export const MenuBar = ({
               <PlusIcon /> New File<MenubarShortcut>Ctrl + N</MenubarShortcut>
               {/*⌘*/}
             </MenubarItem>
+            <MenubarItem onSelect={onNewGroup}>
+              <FolderPlusIcon /> New Group…
+            </MenubarItem>
             <MenubarItem onClick={() => onOpenFile()}>
               <FileIcon /> Open File<MenubarShortcut>Ctrl + O</MenubarShortcut>
             </MenubarItem>
@@ -232,6 +244,10 @@ export const MenuBar = ({
           </MenubarItem>
           <MenubarItem onClick={reset}>Reset Zoom</MenubarItem>
           <MenubarSeparator />
+          <MenubarCheckboxItem indicatorSide="right" checked={showDragHandles} onCheckedChange={onShowDragHandlesChange}>
+            <GripVerticalIcon className="stroke-muted-foreground" /> Show Drag Handles
+            <MenubarShortcut>Ctrl + Shift + H</MenubarShortcut>
+          </MenubarCheckboxItem>
           <MenubarItem onClick={toggleTheme}>
             <PaletteIcon /> Toggle Theme
             <MenubarShortcut>Ctrl + T</MenubarShortcut>
