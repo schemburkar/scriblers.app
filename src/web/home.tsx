@@ -1,15 +1,15 @@
 import { useState } from "react";
 import {
-  ArrowDown, ArrowDownToLine, ArrowRight, ArrowUpRight, ChevronDown, FileText, Folder,
-  GripVertical, LockKeyhole, Minus, Search, Square, X,
+  ArrowDown, ArrowDownToLine, ArrowRight, ChevronDown, FileText, Folder,
+  GripVertical, LockKeyhole, Minus, ScanLine, Search, ShieldCheck, Square, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { latestRelease } from "./data";
 
 const notes = [
-  { id: "launch", name: "Launch checklist.txt", color: "lilac", text: "Launch checklist\n\n[ ] Confirm the launch date with Maya\n[x] Update the download page\n[x] Export screenshots in both themes\n[ ] Send the release notes\n\nKeep the announcement short. Lead with\nwhat changed and where to try it." },
+  { id: "launch", name: "Launch checklist.txt", color: "lilac", text: "Launch checklist\n\n[ ] Confirm the launch date with Alex\n[x] Update the download page\n[x] Export screenshots in both themes\n[ ] Send the release notes\n\nKeep the announcement short. Lead with\nwhat changed and where to try it." },
   { id: "release", name: "Release notes.txt", color: "lilac", text: "Release notes\n\nThis update adds tab groups and the ability\nto search across open notes.\n\nBefore launch\n[ ] Run the installer on a clean machine\n[ ] Review the shortcuts in the help menu" },
   { id: "scratch", name: "Ideas for later", color: "mint", text: "Ideas for later\n\nA reading list for the train.\nA quieter way to plan the week.\nA place to keep lines I want to remember." },
-  { id: "meeting", name: "Monday notes.txt", color: "mint", text: "Monday notes\n\nMaya will confirm the launch date on Thursday.\nKeep the first announcement to three lines.\n\nNext meeting\nBring the final screenshots." },
+  { id: "meeting", name: "Monday notes.txt", color: "mint", text: "Monday notes\n\nAlex will confirm the launch date on Thursday.\nKeep the first announcement to three lines.\n\nNext meeting\nBring the final screenshots." },
   { id: "links", name: "Links.txt", color: "neutral", text: "Links\n\nProject repository\nhttps://github.com/schemburkar/scriblers.app" },
 ];
 
@@ -46,6 +46,7 @@ function WorkspacePreview() {
     <div className="workspace-stage" id="preview">
       <div className="workspace">
         <div className="preview-titlebar">
+          <div className="preview-menu" aria-hidden="true"><span>File</span><span>Edit</span><span>View</span><span>Help</span></div>
           <span><img src="/Square71x71Logo.png" width="17" height="17" alt="" /> Scriblers</span>
           <div aria-hidden="true"><Minus size={12} /><Square size={10} /><X size={13} /></div>
         </div>
@@ -59,9 +60,13 @@ function WorkspacePreview() {
             <div className="preview-ungrouped">{tabRow(notes[4])}</div>
           </nav>
           <div className="preview-editor">
-            <div className="preview-file-title"><FileText size={14} className={`note-icon ${active.color}`} /> {active.name}</div>
             <pre aria-label={active.name}><Highlight text={active.text} query={term} /></pre>
-            <div className="preview-status"><span>{active.text.split("\n").length} lines</span><span>Plain text</span><span>100%</span></div>
+            <div className="preview-status">
+              <span>{active.text.split("\n").length} lines {active.text.length} chars</span>
+              <span className="preview-status-name">{active.name}</span>
+              <span>{active.id === "scratch" ? "New" : "Saved"}</span>
+              <span className="preview-zoom"><ZoomOut size={12} /> 100% <ZoomIn size={12} /></span>
+            </div>
           </div>
           <div className="preview-search">
             <p className="preview-label">Search Open Tabs</p>
@@ -76,7 +81,7 @@ function WorkspacePreview() {
           </div>
         </div>
       </div>
-      <div className="stage-caption"><span>Interactive preview</span><span>Try searching for <button type="button" onClick={() => setQuery("launch")}>launch</button> or <button type="button" onClick={() => setQuery("Maya")}>Maya</button>.</span></div>
+      <div className="stage-caption"><span>Interactive preview</span><span>Try searching for <button type="button" onClick={() => setQuery("launch")}>launch</button> or <button type="button" onClick={() => setQuery("Alex")}>Alex</button>.</span></div>
     </div>
   );
 }
@@ -87,13 +92,36 @@ const features = [
   { title: "Find the words you remember", description: "Search the text of every open tab, including unsaved drafts.", icon: Search, color: "sand" },
 ];
 
+const writingFeatures = [
+  { title: "Private by default", description: "Your notes stay on your device. Write and search offline without an account.", icon: LockKeyhole, color: "lilac" },
+  { title: "Distraction-free writing", description: "A plain-text editor with a clean writing area and keyboard shortcuts for everyday actions.", icon: ScanLine, color: "mint" },
+  { title: "Drafts autosave", description: "Scriblers saves draft changes in the background and restores your open drafts when you return.", icon: ShieldCheck, color: "sand" },
+];
+
+function FeatureSection({ id, heading, items }: { id: string; heading: string; items: typeof features }) {
+  return (
+    <section id={id} className="site-features" aria-labelledby={id + "-title"}>
+      <h2 id={id + "-title"}>{heading}</h2>
+      <div className="feature-grid">
+        {items.map(({ title, description, icon: Icon, color }) => (
+          <article key={title}>
+            <span className={`feature-icon ${color}`}><Icon size={20} aria-hidden="true" /></span>
+            <h3>{title}</h3>
+            <p>{description}</p>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function Home() {
   return (
     <main className="site-main">
       <section className="site-hero" aria-labelledby="hero-title">
         <div>
-          <p className="site-platform"><span /> Plain-text notepad for Windows</p>
-          <h1 id="hero-title">Keep a tab <em>on it.</em></h1>
+          <p className="site-platform"><span /> A lightweight plain-text notepad</p>
+          <h1 id="hero-title">Fast, simple,<br /><em>tabbed</em> writing.</h1>
         </div>
         <div className="hero-intro">
           <p>Open a dozen notes. Group the ones that belong together. Find the line you were looking for.</p>
@@ -104,23 +132,8 @@ export function Home() {
         </div>
       </section>
       <WorkspacePreview />
-      <section id="features" className="site-features" aria-labelledby="features-title">
-        <h2 id="features-title">A little order for your open notes.</h2>
-        <div className="feature-grid">
-          {features.map(({ title, description, icon: Icon, color }) => (
-            <article key={title}>
-              <span className={`feature-icon ${color}`}><Icon size={20} /></span>
-              <h3>{title}</h3>
-              <p>{description}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-      <section className="site-local">
-        <LockKeyhole size={22} />
-        <div><h2>Your notes stay on your device.</h2><p>Write, organize, and search offline. No account required.</p></div>
-        <a className="site-inline" href="https://github.com/schemburkar/scriblers.app">View source <ArrowUpRight size={16} /></a>
-      </section>
+      <FeatureSection id="features" heading="A little order for your open notes." items={features} />
+      <FeatureSection id="writing" heading="A quiet place to write." items={writingFeatures} />
       <section className="site-bottom">
         <h2>Open a fresh tab.</h2>
         <a className="site-primary" href={latestRelease}>Get Scriblers <ArrowRight size={17} /></a>
