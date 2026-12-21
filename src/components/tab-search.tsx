@@ -13,7 +13,8 @@ interface TabMatch {
   match?: { start: number; end: number; text: string; preview: string };
 }
 
-const searchDelay = 180;
+const querySearchDelay = 180;
+const editorSearchDelay = 6000;
 const normalizedCacheBudget = 512 * 1024;
 
 export function TabSearch({
@@ -25,14 +26,15 @@ export function TabSearch({
 }) {
   const { tabs, currentId, selectTab } = useTabs();
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<{ query: string; tabs: typeof tabs; matches: TabMatch[] } | null>(null);
+  const [results, setResults] = useState<{ query: string; matches: TabMatch[] } | null>(null);
   const [chosen, setChosen] = useState<TabMatch | null>(null);
   const activeTab = tabs.get(currentId);
   const input = useRef<HTMLInputElement>(null);
   const normalized = useRef(new Map<string, { source: string; text: string }>());
+  const completedQuery = useRef<string | null>(null);
   const term = query.trim();
-  const currentResults = results?.query === term && results.tabs === tabs ? results : null;
-  const matches = currentResults?.matches ?? [];
+  const currentResults = results?.query === term ? results : null;
+  const matches = currentResults?.matches.filter((match) => tabs.has(match.id)) ?? [];
 
   useEffect(() => {
     if (!open) {
@@ -58,7 +60,11 @@ export function TabSearch({
   }, [open]);
 
   useEffect(() => {
+    completedQuery.current = null;
     setResults(null);
+  }, [open, term]);
+
+  useEffect(() => {
     if (!open || !term) return;
     const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
     let cancelled = false;
@@ -116,9 +122,13 @@ export function TabSearch({
           results.push({ id: tab.id, name, path: tab.path });
         }
       }
-      if (!cancelled) setResults({ query: term, tabs, matches: results });
+      if (!cancelled) {
+        completedQuery.current = term;
+        setResults({ query: term, matches: results });
+      }
     }
-    const timer = setTimeout(() => { void search(); }, searchDelay);
+    const delay = completedQuery.current === term ? editorSearchDelay : querySearchDelay;
+    const timer = setTimeout(() => { void search(); }, delay);
     return () => {
       cancelled = true;
       clearTimeout(timer);
