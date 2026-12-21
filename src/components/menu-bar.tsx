@@ -57,6 +57,7 @@ import { useEvents } from "@/lib/events";
 import { RenameTabDialog } from "./rename-dialog";
 import { UpdaterDialog } from "./updater-dialog";
 import { OpenSourceCredits } from "./open-source-credits";
+import { version } from "../../src-tauri/tauri.conf.json";
 import { Button } from "./ui/button";
 export const MenuBar = ({
   title,
@@ -326,7 +327,7 @@ export const MenuBar = ({
               <Activity mode={dialogType == "about" ? "visible" : "hidden"}>
                 <DialogHeader>
                   {" "}
-                  <DialogTitle>Scriblers v0.1.4</DialogTitle>
+                  <DialogTitle>Scriblers v{version}</DialogTitle>
                   <DialogDescription>
                     Scriblers is a blazing-fast, lightweight tabbed notepad
                     application built with Tauri, React, and TypeScript. Designed
