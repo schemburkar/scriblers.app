@@ -4,22 +4,28 @@ import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
 import { useZoom } from "./zoom-provider";
 import { cn } from "@/lib/utils";
-import { Activity, useEffect } from "react";
+import { Activity, useEffect, useRef } from "react";
 import { TextAreaClassName } from "../lib/text-area-helper";
 
 export const Text = () => {
   const { currentId, text, tabs } = useTabs();
   const { zoom, zoomIn, zoomOut, spellCheck, wordWrap } = useZoom();
-
-  // Focus the active textarea whenever the tab changes
-  useEffect(() => {
-    if (!currentId) return;
-    const active = document.querySelector(      `[data-active].${TextAreaClassName}`,    ) as HTMLTextAreaElement;
-    active?.focus();
-  }, [currentId]);
-
-  if (!currentId) return null;
+  const visited = useRef(new Set<string>());
   const activeTab = tabs.get(currentId);
+  const ready = activeTab?.content != null;
+
+  useEffect(() => {
+    if (!ready) return;
+    visited.current.add(currentId);
+    document.querySelector<HTMLTextAreaElement>(`[data-active].${TextAreaClassName}`)?.focus();
+  }, [currentId, ready]);
+
+  useEffect(() => {
+    for (const id of visited.current) {
+      if (!tabs.has(id)) visited.current.delete(id);
+    }
+  }, [tabs]);
+
   if (!activeTab) return null;
   const { name, path, state } = activeTab;
 
@@ -27,6 +33,7 @@ export const Text = () => {
     <>
       {Array.from(tabs.entries()).map(([id, tab]) => {
         const isActive = id === currentId;
+        if (tab.content === null || (!isActive && !visited.current.has(id))) return null;
         return (
           <Activity key={id} mode={isActive ? "visible" : "hidden"}>
             <Textarea
@@ -61,7 +68,7 @@ export const Text = () => {
                     e.currentTarget.value.substring(0, start) +
                     `\t` +
                     e.currentTarget.value.substring(end);
-                  text(id, newValue);
+                  text(id, newValue, undefined, true);
                   const target = e.currentTarget;
                   window.requestAnimationFrame(() => {
                     target.setSelectionRange(start + 1, start + 1);
@@ -89,11 +96,16 @@ export const Text = () => {
           </Activity>
         );
       })}
+      {!ready && (
+        <div className="flex-1 p-3 text-sm text-muted-foreground" role="status">
+          {state === "error" ? "Could not load this file. Use Reload to try again." : "Loading file…"}
+        </div>
+      )}
       <footer className="bg-accent text-xs flex py-0.5 px-1 gap-2   ">
         <span>
           <pre>
-            {activeTab.content.split("\n").length} lines{" "}
-            {activeTab.content.length} chars
+            {activeTab.content === null ? "" :
+              activeTab.content.split("\n").length + " lines " + activeTab.content.length + " chars"}
           </pre>
         </span>
         <span className="border-r border-r-secondary-foreground/50 h-full" />
@@ -116,7 +128,7 @@ export const Text = () => {
             ) : state == "new" ? (
               <CircleSmallIcon className="fill-lime-300 stroke-1 stroke-lime-600 size-4 inline" />
             ) : null}
-            {state == "modified" ? "Edited" : state === "new" ? "New" : "Saved"}
+            {state === "error" ? "Unavailable" : state === "modified" ? "Edited" : state === "new" ? "New" : "Saved"}
           </pre>
         </span>
         <span className="border-r border-r-secondary-foreground/50 h-full" />

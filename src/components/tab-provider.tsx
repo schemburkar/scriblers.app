@@ -11,6 +11,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -63,7 +64,7 @@ const getActiveTab = ({
 export type Tab = {
   id: string;
   name: string;
-  content: string;
+  content: string | null;
   state?: "modified" | "new" | "saved" | "error";
   path?: string;
 };
@@ -91,29 +92,20 @@ const getValues = async () => {
     const f = await get(tabId);
     if (!f) continue;
     const { name, path } = f;
-    let content = f.content || "";
-    let error = false;
     const edited = f.edited ?? !!f.content;
-    if (!edited && f.path) {
-      try {
-        content = await readTextFile(f.path);
-      } catch (err) {
-        error = true;
-      }
-    }
     tabs.set(tabId, {
       id: tabId,
       name,
       path,
-      content,
-      state: error ? "error" : !path ? "new" : edited ? "modified" : "saved",
+      content: path && !edited ? null : (f.content ?? ""),
+      state: !path ? "new" : edited ? "modified" : "saved",
     });
 
     if (id == null && i == 0) {
       id = tabId;
     }
   }
-  return { id, tabs };
+  return { id: id && tabs.has(id) ? id : tabs.keys().next().value, tabs };
 };
 
 
@@ -125,10 +117,9 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
   const { get: getFileOrder, set: setFileOrder } = FileOrderStore();
 
   const [tabs, setTabs] = useState<Map<string, Tab>>(new Map<string, Tab>());
-  const defaultId = crypto.randomUUID();
-
-  const [currentId, setCurrentId] = useState<string>(defaultId);
+  const [currentId, setCurrentId] = useState("");
   const [theme, setTheme] = useState<string>();
+  const loading = useRef(new Map<string, Promise<void>>());
 
   const _newTab = useCallback(async (id: string) => {
     const tab: Tab = {
@@ -290,7 +281,9 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
   }, [theme]);
 
   const duplicate = async (id: string) => {
-    var tab = { ...tabs.get(id)!, id: crypto.randomUUID() };
+    const source = tabs.get(id);
+    if (!source) return;
+    const tab = { ...source, id: crypto.randomUUID() };
 
     setTabs((prev) => {
       const newTabs = new Map(prev);
@@ -302,7 +295,7 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
     set(tab.id, {
       name: tab.name,
       path: tab.path,
-      content: tab.state == "saved" ? "" : tab.content,
+      content: tab.state == "saved" ? "" : (tab.content ?? undefined),
       edited: tab.state === "modified",
     });
 
@@ -372,55 +365,48 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
     return () => { void unlisten.then((stop) => stop()); };
   }, [drafts]);
 
-  // 1. Initialize tabs - remove 'tabs' from dependencies to prevent loop
+  const [restored, setRestored] = useState(false);
   useEffect(() => {
-    const initTabs = async () => {
-      if (tabs.size !== 0) return;
-      const { id, tabs: newTabs } = await getValues();
-      if (newTabs.size !== 0) {
-        setTabs(newTabs);
-        id && setCurrentId(id);
-        id && setFileOrder('selected', id);
+    let cancelled = false;
+    void getValues().then(({ id, tabs: restoredTabs }) => {
+      if (cancelled) return;
+      setTabs((openTabs) => new Map([...restoredTabs, ...openTabs]));
+      setCurrentId((current) => current || id || "");
+    }).catch((error) => console.error("Could not restore open tabs", error)).finally(() => {
+      if (!cancelled) setRestored(true);
+    });
+    return () => { cancelled = true; };
+  }, []);
 
-      } else {
-        _newTab(defaultId);
-      }
-    };
-
-    initTabs();
-  }, [tabs.size, _newTab]);
-
-  // useEffect(() => {
-  //   (async () => {
-  //     if (tabs.size != 0) return;
-  //     const { id, tabs: newTabs } = await getValues();
-  //     if (newTabs.size != 0) {
-  //       setTabs(newTabs);
-  //       id && setCurrentId(id);
-  //     } else {
-  //       _newTab(defaultId);
-  //     }
-  //   })();
-  // }, [tabs, _newTab]);
-
-  // 1. Initialize tabs - remove 'tabs' from dependencies to prevent loop
   useEffect(() => {
-    const initTabs = async () => {
-      if (tabs.size !== 0) return; // Early return prevents re-initialization
+    if (restored && !tabs.size) newTab();
+  }, [restored, tabs.size, newTab]);
 
-      const { id, tabs: newTabs } = await getValues();
-      if (newTabs.size !== 0) {
-        setTabs(newTabs);
-        id && setCurrentId(id);
-        id && setFileOrder('selected', id);
+  const active = tabs.get(currentId);
+  useEffect(() => {
+    if (!active?.path || active.content !== null || active.state === "error") return;
+    const { id, path } = active;
+    if (loading.current.has(id)) return;
 
-      } else {
-        _newTab(defaultId);
-      }
-    };
+    function updateLoadedTab(content: string | null) {
+      setTabs((previous) => {
+        const tab = previous.get(id);
+        if (!tab || tab.path !== path || tab.content !== null) return previous;
+        return new Map(previous).set(id, { ...tab, content, state: content === null ? "error" : "saved" });
+      });
+    }
 
-    initTabs();
-  }, [tabs, _newTab]);
+    const request = readTextFile(path)
+      .then(updateLoadedTab)
+      .catch((error) => {
+        console.error("Could not load tab", error);
+        updateLoadedTab(null);
+      })
+      .finally(() => {
+        loading.current.delete(id);
+      });
+    loading.current.set(id, request);
+  }, [active]);
 
   // 2. Initialize theme
   useEffect(() => {

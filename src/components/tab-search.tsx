@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { readTextFile } from "@tauri-apps/plugin-fs";
 import { XIcon } from "lucide-react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -20,8 +20,11 @@ export function TabSearch({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { tabs, selectTab } = useTabs();
+  const { tabs, currentId, selectTab } = useTabs();
   const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<TabMatch[]>([]);
+  const [chosen, setChosen] = useState<TabMatch | null>(null);
+  const activeTab = tabs.get(currentId);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -40,39 +43,60 @@ export function TabSearch({
     if (open) input.current?.focus();
   }, [open]);
 
-  const matches = useMemo(() => {
-    if (!open || !query.trim()) return [];
+  useEffect(() => {
+    setMatches([]);
+    if (!open || !query.trim()) return;
     const pattern = new RegExp(query.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
-    const results: TabMatch[] = [];
-    for (const tab of tabs.values()) {
-      const name = tab.name || "Untitled";
-      // Textarea selection offsets use LF even when the file uses CRLF.
-      const content = tab.content.replace(/\r\n?/g, "\n");
-      const match = pattern.exec(content);
-      if (match) {
-        const start = match.index;
-        const end = start + match[0].length;
-        const from = Math.max(0, start - 45);
-        const to = Math.min(content.length, end + 65);
-        const preview = (from > 0 ? "…" : "") + content.slice(from, to) +
-          (to < content.length ? "…" : "");
-        results.push({ id: tab.id, name, path: tab.path, match: { start, end, preview } });
-      } else if (pattern.test(name)) {
-        results.push({ id: tab.id, name, path: tab.path });
+    let cancelled = false;
+    async function search() {
+      const results: TabMatch[] = [];
+      for (const tab of tabs.values()) {
+        let source = tab.content;
+        if (source === null && tab.path) {
+          try {
+            source = await readTextFile(tab.path);
+          } catch {
+            // A missing or inaccessible file can still match by name.
+          }
+        }
+        if (cancelled) return;
+        const name = tab.name || "Untitled";
+        // Textarea selection offsets use LF even when the file uses CRLF.
+        const content = (source ?? "").replace(/\r\n?/g, "\n");
+        const match = pattern.exec(content);
+        if (match) {
+          const start = match.index;
+          const end = start + match[0].length;
+          const from = Math.max(0, start - 45);
+          const to = Math.min(content.length, end + 65);
+          const preview = (from > 0 ? "…" : "") + content.slice(from, to) +
+            (to < content.length ? "…" : "");
+          results.push({ id: tab.id, name, path: tab.path, match: { start, end, preview } });
+        } else if (pattern.test(name)) {
+          results.push({ id: tab.id, name, path: tab.path });
+        }
       }
+      if (!cancelled) setMatches(results);
     }
-    return results;
+    void search();
+    return () => { cancelled = true; };
   }, [open, query, tabs]);
 
   function choose(result: TabMatch) {
-    flushSync(() => selectTab(result.id));
+    setChosen(result);
+    selectTab(result.id);
+  }
+
+  useLayoutEffect(() => {
+    if (!chosen || chosen.id !== currentId || activeTab?.content == null) return;
+    setChosen(null);
     const editor = TextAreaElement();
-    if (editor?.dataset.tabId !== result.id) return;
-    if (!result.match) {
+    if (editor?.dataset.tabId !== chosen.id) return;
+    if (!chosen.match) {
       editor.focus();
       return;
     }
-    const { start, end } = result.match;
+    const { start, end } = chosen.match;
     setSelection(start, end);
     // Measure the prefix using the editor's font, zoom, and wrapping.
     const measure = editor.cloneNode(false) as HTMLTextAreaElement;
@@ -88,7 +112,7 @@ export function TabSearch({
     editor.after(measure);
     editor.scrollTop = Math.max(0, measure.scrollHeight - editor.clientHeight / 2);
     measure.remove();
-  }
+  }, [chosen, currentId, activeTab?.content]);
 
   function close() {
     onOpenChange(false);

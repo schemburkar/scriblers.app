@@ -16,7 +16,7 @@ export const useEvents = () => {
 
   const onSaveFile = useCallback(
     async (createCopy?: boolean) => {
-      if (!activeTab) return;
+      if (!activeTab || activeTab.content === null) return;
       const { path, content } = activeTab;
 
       try {
