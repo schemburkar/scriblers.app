@@ -56,6 +56,8 @@ import {
 import { useEvents } from "@/lib/events";
 import { RenameTabDialog } from "./rename-dialog";
 import { UpdaterDialog } from "./updater-dialog";
+import { OpenSourceCredits } from "./open-source-credits";
+import { Button } from "./ui/button";
 export const MenuBar = ({
   title,
   header,
@@ -94,7 +96,7 @@ export const MenuBar = ({
     toggleWordWrap,
   } = useZoom();
   const [dialogType, setDialogType] = useState<
-    "" | "about" | "keyboard-shortcuts" | "update"
+    "" | "about" | "credits" | "keyboard-shortcuts" | "update"
   >("");
 
   const e = useEvents();
@@ -304,95 +306,110 @@ export const MenuBar = ({
             </a>
           </MenubarContent>
 
-          <DialogContent data-dialog-type={dialogType}>
-            <Activity mode={dialogType == "about" ? "visible" : "hidden"}>
+          {dialogType === "credits" ? (
+            <DialogContent key="credits">
               <DialogHeader>
-                {" "}
-                <DialogTitle>Scriblers v0.1.4</DialogTitle>
-                <DialogDescription>
-                  Scriblers is a blazing-fast, lightweight tabbed notepad
-                  application built with Tauri, React, and TypeScript. Designed
-                  for distraction-free writing, it combines the performance of
-                  Rust with a modern, responsive UI.
-                </DialogDescription>
-                <DialogDescription>
-                  Distributed under the GNU AGPLv3 License. See{" "}
-                  <a
-                    target="_blank"
-                    className="hover:underline"
-                    href="https://github.com/schemburkar/scriblers.app/blob/main/LICENSE"
-                  >
-                    LICENSE
-                  </a>{" "}
-                  for more information.{" "}
-                </DialogDescription>
-                <DialogDescription>
-                  Created by{" "}
-                  <a
-                    target="_blank"
-                    className="hover:underline"
-                    href="https://x.com/shubhan3009"
-                  >
-                    x.com/shubhan3009
-                  </a>
-                </DialogDescription>
-                <DialogDescription>Open source credits</DialogDescription>
+                <DialogTitle>Open Source Credits</DialogTitle>
+                <DialogDescription>Libraries and tools used by Scriblers.</DialogDescription>
               </DialogHeader>
-            </Activity>
-            <Activity
-              mode={dialogType == "keyboard-shortcuts" ? "visible" : "hidden"}
-            >
-              <DialogHeader>
-                {" "}
-                <DialogTitle>Keyboard shortcuts</DialogTitle>
-              </DialogHeader>
-              <table className=" text-xs table-auto border [&_td]:border [&_tr]:border **:p-2 [&_td]:first:font-mono">
-                <tr>
-                  <th>Shortcut</th>
-                  <th>Action</th>
-                </tr>
-                <tr>
-                  <td>Ctrl + N </td>
-                  <td>New Tab </td>
-                </tr>
-                <tr>
-                  <td>Ctrl + O </td>
-                  <td>Open File </td>
-                </tr>
-                <tr>
-                  <td>Ctrl + Tab</td>
-                  <td>Switch Tabs</td>
-                </tr>
-                <tr>
-                  <td>Ctrl + S </td>
-                  <td>Save File </td>
-                </tr>
-                <tr>
-                  <td>Ctrl + W </td>
-                  <td>Close Current Tab </td>
-                </tr>
-                <tr>
-                  <td> Ctrl + T </td>
-                  <td>Toggle Dark Mode </td>
-                </tr>
-                <tr>
-                  <td>Ctrl + Shift + S </td>
-                  <td>Save File As</td>
-                </tr>
-                <tr>
-                  <td> Ctrl + B </td>
-                  <td>Toggle Sidebar</td>
-                </tr>
-                {/*<tr>
-                      <td></td>
-                      <td></td>
-                    </tr>*/}
-              </table>
-            </Activity>
-            <Activity mode={dialogType == "update" ? "visible" : "hidden"}>
-              <UpdaterDialog />
-            </Activity>
-          </DialogContent>
+              <OpenSourceCredits />
+              <Button variant="outline" className="justify-self-start" onClick={() => setDialogType("about")}>
+                Back to About
+              </Button>
+            </DialogContent>
+          ) : (
+            <DialogContent key="help" data-dialog-type={dialogType}>
+              <Activity mode={dialogType == "about" ? "visible" : "hidden"}>
+                <DialogHeader>
+                  {" "}
+                  <DialogTitle>Scriblers v0.1.4</DialogTitle>
+                  <DialogDescription>
+                    Scriblers is a blazing-fast, lightweight tabbed notepad
+                    application built with Tauri, React, and TypeScript. Designed
+                    for distraction-free writing, it combines the performance of
+                    Rust with a modern, responsive UI.
+                  </DialogDescription>
+                  <DialogDescription>
+                    Distributed under the GNU AGPLv3 License. See{" "}
+                    <a
+                      target="_blank"
+                      className="hover:underline"
+                      href="https://github.com/schemburkar/scriblers.app/blob/main/LICENSE"
+                    >
+                      LICENSE
+                    </a>{" "}
+                    for more information.{" "}
+                  </DialogDescription>
+                  <DialogDescription>
+                    Created by{" "}
+                    <a
+                      target="_blank"
+                      className="hover:underline"
+                      href="https://x.com/shubhan3009"
+                    >
+                      x.com/shubhan3009
+                    </a>
+                  </DialogDescription>
+                </DialogHeader>
+                <Button variant="outline" className="mt-4" onClick={() => setDialogType("credits")}>
+                  Open Source Credits
+                </Button>
+              </Activity>
+              <Activity
+                mode={dialogType == "keyboard-shortcuts" ? "visible" : "hidden"}
+              >
+                <DialogHeader>
+                  {" "}
+                  <DialogTitle>Keyboard shortcuts</DialogTitle>
+                </DialogHeader>
+                <table className=" text-xs table-auto border [&_td]:border [&_tr]:border **:p-2 [&_td]:first:font-mono">
+                  <tr>
+                    <th>Shortcut</th>
+                    <th>Action</th>
+                  </tr>
+                  <tr>
+                    <td>Ctrl + N </td>
+                    <td>New Tab </td>
+                  </tr>
+                  <tr>
+                    <td>Ctrl + O </td>
+                    <td>Open File </td>
+                  </tr>
+                  <tr>
+                    <td>Ctrl + Tab</td>
+                    <td>Switch Tabs</td>
+                  </tr>
+                  <tr>
+                    <td>Ctrl + S </td>
+                    <td>Save File </td>
+                  </tr>
+                  <tr>
+                    <td>Ctrl + W </td>
+                    <td>Close Current Tab </td>
+                  </tr>
+                  <tr>
+                    <td> Ctrl + T </td>
+                    <td>Toggle Dark Mode </td>
+                  </tr>
+                  <tr>
+                    <td>Ctrl + Shift + S </td>
+                    <td>Save File As</td>
+                  </tr>
+                  <tr>
+                    <td> Ctrl + B </td>
+                    <td>Toggle Sidebar</td>
+                  </tr>
+                  {/*<tr>
+                        <td></td>
+                        <td></td>
+                      </tr>*/}
+                </table>
+              </Activity>
+              <Activity mode={dialogType == "update" ? "visible" : "hidden"}>
+                <UpdaterDialog />
+              </Activity>
+            </DialogContent>
+          )}
         </Dialog>
       </MenubarMenu>
       <span className="w-full flex items-baseline justify-center gap-1">

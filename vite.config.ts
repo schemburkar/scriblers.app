@@ -2,6 +2,7 @@ import path from "path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { openSourceCredits } from "./scripts/open-source-credits.ts";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -10,7 +11,7 @@ export default defineConfig(async ({ mode }) => ({
   define: {
     __IS_WEB__: mode === "web",
   },
-  plugins: [tailwindcss(), react()],
+  plugins: [tailwindcss(), react(), openSourceCredits()],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
