@@ -1,94 +1,40 @@
-import { Sun, Moon, GitBranch } from "lucide-react";
-import { ReactNode } from "react";
-import { Outlet, useNavigate } from "react-router-dom";
-import { Installers } from "./data";
-import { Button } from "@/components/ui/button";
+import { ArrowDownToLine, ArrowUpRight, Moon, Sun } from "lucide-react";
+import { useState } from "react";
+import { Link, Outlet } from "react-router-dom";
+import { latestRelease, repository } from "./data";
+import "./site.css";
 
-export const DownloadButtonWrapper = ({
-  type,
-  children,
-}: {
-  type: "exe" | "msi";
-  children: ReactNode;
-}) => {
-  const navigate = useNavigate();
-
-  const handleDownload = async () => {
-    try {
-      const url = Installers[type];
-      window.open(url, "_blank");
-      navigate("/download-thanks");
-    } catch (e) {}
-  };
+export function Layout() {
+  const [dark, setDark] = useState(() => localStorage.getItem("scriblers-site-theme") === "dark");
 
   return (
-    <div className="contents" onClick={handleDownload}>
-      {children}
-    </div>
-  );
-};
-
-export const Layout = () => {
-  return (
-    <div
-      className={`min-h-screen dark:bg-slate-950 dark:text-white bg-slate-50 text-slate-900 transition-colors duration-300 font-sans`}
-    >
-      <nav className="flex items-center justify-between px-8 py-6 max-w-7xl mx-auto">
-        <a href="/">
-          <div className="flex items-center gap-2">
-            <img className="size-8" src="/Square71x71Logo.png" />
-
-            <span className="text-2xl font-bold tracking-tight">Scriblers</span>
-          </div>
-        </a>
-        <div className="flex items-center gap-6">
-          <Button
-            variant={"ghost"}
-            onClick={() =>
-              window.open(
-                "https://github.com/schemburkar/scriblers.app",
-                "_blank",
-              )
-            }
-            className="rounded-full "
-          >
-            <GitBranch />
-          </Button>
-          <button
-            onClick={() => document.documentElement.classList.toggle("dark")}
-            className="p-2 rounded-full hover:bg-slate-200 dark:hover:bg-slate-800  transition-colors"
-          >
-            <Sun className="not-dark:hidden" size={20} />{" "}
-            <Moon className="dark:hidden" size={20} />
-          </button>
-          <DownloadButtonWrapper type="msi">
-            <Button
-              title={Installers["msi"]}
-              className="bg-sky-600 hover:bg-sky-700 text-white px-5 py-2 rounded-xl font-medium transition-all"
+    <div className="scriblers-site" data-theme={dark ? "dark" : "light"}>
+      <header className="site-header">
+        <nav className="site-nav" aria-label="Main navigation">
+          <Link className="site-wordmark" to="/"><img src="/Square71x71Logo.png" width="32" height="32" alt="" /> Scriblers</Link>
+          <div className="site-nav-actions">
+            <a className="site-nav-features" href="/#features">Features</a>
+            <a href={repository}>GitHub <ArrowUpRight size={14} /></a>
+            <button
+              className="site-theme"
+              type="button"
+              aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
+              onClick={() => {
+                localStorage.setItem("scriblers-site-theme", dark ? "light" : "dark");
+                setDark(!dark);
+              }}
             >
-              Download
-            </Button>
-          </DownloadButtonWrapper>
-        </div>
-      </nav>
-
+              {dark ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
+            <a className="site-nav-download" href={latestRelease}><ArrowDownToLine size={15} /> Download</a>
+          </div>
+        </nav>
+      </header>
       <Outlet />
-
-      <footer
-        className={`border-t  dark:border-slate-800 dark:text-slate-500 border-slate-200 text-slate-400  py-12 text-center`}
-      >
-        <p>Built with ❤️ for writers and developers.</p>
-        <p className="text-xs mt-2 italic">
-          Scriblers by{" "}
-          <a
-            target="_blank"
-            className="hover:underline"
-            href="https://x.com/shubhan3009"
-          >
-            x.com/shubhan3009
-          </a>
-        </p>
+      <footer className="site-footer">
+        <div><Link className="site-wordmark" to="/">Scriblers</Link><span>Open-source notepad for Windows</span></div>
+        <div><a href={latestRelease}>Releases</a><a href={repository}>GitHub <ArrowUpRight size={13} /></a></div>
       </footer>
     </div>
   );
-};
+}

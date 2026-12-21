@@ -1,168 +1,130 @@
-import React, { ReactNode, ReactElement } from "react";
+import { useState } from "react";
 import {
-  Download,
-  Monitor,
-  Zap,
-  Shield,
-  Layout,
-  ArrowRight,
-  LucideProps,
-  MoreHorizontalIcon,
+  ArrowDown, ArrowDownToLine, ArrowRight, ArrowUpRight, ChevronDown, FileText, Folder,
+  GripVertical, LockKeyhole, Minus, Search, Square, X,
 } from "lucide-react";
-import { DownloadButtonWrapper } from "./layout";
-import { Button } from "@/components/ui/button";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { Installers } from "./data";
+import { latestRelease } from "./data";
 
-export const Home = () => {
-  return (
-    <>
-      <header className="max-w-7xl mx-auto px-8 pt-20 pb-32 text-center">
-        <div className="inline-flex items-center gap-2 bg-blue-500/10 border border-blue-500/20 text-sky-600 dark:text-sky-400 px-4 py-1.5 rounded-full text-sm font-medium mb-8">
-          <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-sky-500"></span>
-          </span>
-          Powered by Tauri 2.0 & Rust
-        </div>
-        <h1 className="text-6xl md:text-7xl font-extrabold mb-6 tracking-tight">
-          Blazing-fast{" "}
-          <span className="text-sky-700 dark:text-sky-500">tabbed</span>{" "}
-          writing.
-        </h1>
-        <p
-          className={`text-xl max-w-2xl mx-auto mb-10 dark:text-slate-400 text-slate-600`}
-        >
-          A lightweight, distraction-free notepad built for writers who demand
-          performance. Native speed meets a modern UI.
-        </p>
+const notes = [
+  { id: "launch", name: "Launch checklist.txt", color: "lilac", text: "Launch checklist\n\n[ ] Confirm the launch date with Maya\n[x] Update the download page\n[x] Export screenshots in both themes\n[ ] Send the release notes\n\nKeep the announcement short. Lead with\nwhat changed and where to try it." },
+  { id: "release", name: "Release notes.txt", color: "lilac", text: "Release notes\n\nThis update adds tab groups and the ability\nto search across open notes.\n\nBefore launch\n[ ] Run the installer on a clean machine\n[ ] Review the shortcuts in the help menu" },
+  { id: "scratch", name: "Ideas for later", color: "mint", text: "Ideas for later\n\nA reading list for the train.\nA quieter way to plan the week.\nA place to keep lines I want to remember." },
+  { id: "meeting", name: "Monday notes.txt", color: "mint", text: "Monday notes\n\nMaya will confirm the launch date on Thursday.\nKeep the first announcement to three lines.\n\nNext meeting\nBring the final screenshots." },
+  { id: "links", name: "Links.txt", color: "neutral", text: "Links\n\nProject repository\nhttps://github.com/schemburkar/scriblers.app" },
+];
 
-        <div
-          className="flex flex-row items-center justify-center gap-4"
-          id="download"
-        >
-          <DownloadButtonWrapper type="msi">
-            <Button
-              title={Installers["msi"]}
-              className="flex items-baseline gap-2 rounded-xl font-bold w-auto h-full py-4"
-            >
-              <Download size={22} />
-              <span className="text-xs sm:text-lg">Download for Windows (.msi)</span>
-              <div className="text-muted-foreground">Recomended</div>
-            </Button>
-          </DownloadButtonWrapper>
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                title="More options"
-                variant={"outline"}
-                className={`flex gap-3 px-8 py-3 rounded-xl font-bold text-md  sm:w-auto h-full transition-all`}
-              >
-                <MoreHorizontalIcon className="size-"></MoreHorizontalIcon>
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent asChild>
-              <DownloadButtonWrapper type="exe">
-                <Button
-                  title={Installers["exe"]}
-                  variant={"outline"}
-                  className={`flex gap-3 px-8 py-4 rounded-xl font-bold text-md w-full sm:w-auto h-full transition-all`}
-                >
-                  Windows Executable (Setup.exe)
-                </Button>
-              </DownloadButtonWrapper>
-            </PopoverContent>
-          </Popover>
-        </div>
-        <p className="mt-4 text-sm text-slate-500 flex items-center justify-center gap-2">
-          <Monitor size={14} /> Coming soon to Microsoft Store
-        </p>
-      </header>
-
-      {/* Feature Grid */}
-      <section className={`py-24 dark:bg-slate-800/50 bg-white`}>
-        <div className="max-w-7xl mx-auto px-8">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-12">
-            <FeatureCard
-              icon={<Zap className="text-yellow-400" />}
-              title="Native Performance"
-              desc="Tiny binary and low RAM usage via Rust core. Starts instantly, every time."
-            />
-            <FeatureCard
-              icon={<Layout className="text-blue-400" />}
-              title="Smart Switcher"
-              desc="High-performance Ctrl+Tab dialog with visual previews and smooth scrolling."
-            />
-            <FeatureCard
-              icon={<Shield className="text-green-400" />}
-              title="Privacy-Focused"
-              desc="Fully offline. No tracking, no data collection, and no content analysis."
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* Details Section */}
-      <section className="max-w-7xl mx-auto px-8 py-24">
-        <div className="grid md:grid-cols-2 gap-16 items-center">
-          <div>
-            <h2 className="text-4xl font-bold mb-6">Designed for Focus.</h2>
-            <ul className="space-y-6">
-              {[
-                "Auto-Save: Background persistence to never lose work.",
-                "System-aware light and dark mode toggles.",
-                "Seamless tab management: open, close, and duplicate.",
-                "Clean, distraction-free TypeScript-powered UI.",
-              ].map((item, i) => (
-                <li key={i} className="flex gap-4 items-start">
-                  <div className="mt-1 bg-blue-500/20 p-1 rounded">
-                    <ArrowRight size={16} className="text-sky-500" />
-                  </div>
-                  <span className={"dark:text-slate-300 text-slate-700"}>
-                    {item}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div
-            className={`aspect-video rounded-md flex items-center justify-center  shadow-2xl`}
-          >
-            <span className="text-slate-500 font-mono italic">
-              <img
-                src="/dark-app.png"
-                className="not-dark:hidden p-1 rounded-md"
-              />
-              <img
-                src="/light-app.png"
-                className="dark:hidden p-1 rounded-md"
-              />
-            </span>
-          </div>
-        </div>
-      </section>
-    </>
+function Highlight({ text, query }: { text: string; query: string }) {
+  if (!query) return text;
+  const pattern = new RegExp("(" + query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi");
+  return text.split(pattern).map((part, index) =>
+    index % 2 === 1 ? <mark key={index}>{part}</mark> : part,
   );
-};
+}
 
-const FeatureCard = ({
-  icon,
-  title,
-  desc,
-}: {
-  icon: ReactElement<LucideProps>;
-  title: ReactNode;
-  desc: ReactNode;
-}) => (
-  <div className="flex flex-col items-center text-center">
-    <div className="mb-6 p-4 rounded-2xl bg-slate-500/10">
-      {React.cloneElement(icon, { size: 32 })}
+function WorkspacePreview() {
+  const [active, setActive] = useState(notes[0]);
+  const [query, setQuery] = useState("launch");
+  const term = query.trim();
+  const results = term
+    ? notes.flatMap((note) => {
+        const line = note.text.split("\n").slice(1).find((part) =>
+          part.toLowerCase().includes(term.toLowerCase()));
+        if (!line && !note.name.toLowerCase().includes(term.toLowerCase())) return [];
+        return [{ note, line }];
+      })
+    : [];
+
+  const tabRow = (note: typeof notes[number]) => (
+    <button key={note.id} type="button" className="preview-tab" aria-pressed={active.id === note.id} onClick={() => setActive(note)}>
+      <GripVertical size={12} className="preview-grip" aria-hidden="true" />
+      <FileText size={14} className={`note-icon ${note.color}`} aria-hidden="true" />
+      <span>{note.name}</span>
+    </button>
+  );
+
+  return (
+    <div className="workspace-stage" id="preview">
+      <div className="workspace">
+        <div className="preview-titlebar">
+          <span><img src="/Square71x71Logo.png" width="17" height="17" alt="" /> Scriblers</span>
+          <div aria-hidden="true"><Minus size={12} /><Square size={10} /><X size={13} /></div>
+        </div>
+        <div className="preview-body">
+          <nav className="preview-files" aria-label="Preview files">
+            <p className="preview-label">Files</p>
+            <div className="preview-group"><Folder size={15} className="note-icon lilac" /> Studio <ChevronDown size={13} /></div>
+            {notes.slice(0, 2).map(tabRow)}
+            <div className="preview-group"><Folder size={15} className="note-icon mint" /> Personal <ChevronDown size={13} /></div>
+            {notes.slice(2, 4).map(tabRow)}
+            <div className="preview-ungrouped">{tabRow(notes[4])}</div>
+          </nav>
+          <div className="preview-editor">
+            <div className="preview-file-title"><FileText size={14} className={`note-icon ${active.color}`} /> {active.name}</div>
+            <pre aria-label={active.name}><Highlight text={active.text} query={term} /></pre>
+            <div className="preview-status"><span>{active.text.split("\n").length} lines</span><span>Plain text</span><span>100%</span></div>
+          </div>
+          <div className="preview-search">
+            <p className="preview-label">Search Open Tabs</p>
+            <label className="preview-query"><Search size={15} /><input aria-label="Search sample notes" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+            <p className="preview-result-count" aria-live="polite">{term ? `${results.length} matching ${results.length === 1 ? "tab" : "tabs"}` : "Search the sample notes"}</p>
+            {results.map(({ note, line }) => (
+              <button type="button" key={note.id} className="preview-result" onClick={() => setActive(note)}>
+                <strong>{note.name}</strong>
+                {line && <span><Highlight text={line} query={term} /></span>}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="stage-caption"><span>Interactive preview</span><span>Try searching for <button type="button" onClick={() => setQuery("launch")}>launch</button> or <button type="button" onClick={() => setQuery("Maya")}>Maya</button>.</span></div>
     </div>
-    <h3 className="text-xl font-bold mb-3">{title}</h3>
-    <p className="opacity-70 leading-relaxed">{desc}</p>
-  </div>
-);
+  );
+}
+
+const features = [
+  { title: "Give drafts a name", description: "Start writing, name the tab, and come back later. Scriblers restores your open drafts.", icon: FileText, color: "lilac" },
+  { title: "Group what belongs together", description: "Color-code related tabs and drag them into the order you want.", icon: Folder, color: "mint" },
+  { title: "Find the words you remember", description: "Search the text of every open tab, including unsaved drafts.", icon: Search, color: "sand" },
+];
+
+export function Home() {
+  return (
+    <main className="site-main">
+      <section className="site-hero" aria-labelledby="hero-title">
+        <div>
+          <p className="site-platform"><span /> Plain-text notepad for Windows</p>
+          <h1 id="hero-title">Keep a tab <em>on it.</em></h1>
+        </div>
+        <div className="hero-intro">
+          <p>Open a dozen notes. Group the ones that belong together. Find the line you were looking for.</p>
+          <div className="hero-actions">
+            <a className="site-primary" href={latestRelease}><ArrowDownToLine size={17} /> Download for Windows</a>
+            <a className="site-inline" href="#preview">Try the preview <ArrowDown size={15} /></a>
+          </div>
+        </div>
+      </section>
+      <WorkspacePreview />
+      <section id="features" className="site-features" aria-labelledby="features-title">
+        <h2 id="features-title">A little order for your open notes.</h2>
+        <div className="feature-grid">
+          {features.map(({ title, description, icon: Icon, color }) => (
+            <article key={title}>
+              <span className={`feature-icon ${color}`}><Icon size={20} /></span>
+              <h3>{title}</h3>
+              <p>{description}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+      <section className="site-local">
+        <LockKeyhole size={22} />
+        <div><h2>Your notes stay on your device.</h2><p>Write, organize, and search offline. No account required.</p></div>
+        <a className="site-inline" href="https://github.com/schemburkar/scriblers.app">View source <ArrowUpRight size={16} /></a>
+      </section>
+      <section className="site-bottom">
+        <h2>Open a fresh tab.</h2>
+        <a className="site-primary" href={latestRelease}>Get Scriblers <ArrowRight size={17} /></a>
+      </section>
+    </main>
+  );
+}
