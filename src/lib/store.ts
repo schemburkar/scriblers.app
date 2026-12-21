@@ -14,12 +14,13 @@ export const loadStore = <T>(storeName: string) => {
     const val = await store.keys();
     return val;
   };
+  const entries = () => store.entries<T>();
 
   const remove = async (key: string) => {
     const val = await store.delete(key);
     return val;
   };
-  return { get, set, keys, remove, save: () => store.save() };
+  return { get, set, keys, entries, remove, save: () => store.save() };
 };
 
 export type OpenFile = {

@@ -69,27 +69,19 @@ export type Tab = {
   path?: string;
 };
 const getValues = async () => {
-  const { keys, get } = OpenFileStore();
+  const { entries } = OpenFileStore();
   const { get: getFileOrder, set: setFileOrder } = FileOrderStore();
-  let tabOrder = await getFileOrder('order');
-
-
+  const [order, selected, records] = await Promise.all([
+    getFileOrder("order"),
+    getFileOrder("selected"),
+    entries(),
+  ]);
   const tabs = new Map<string, Tab>();
-  const openFiles = await keys();
-  console.log(openFiles);
-  let id: string | null = await getFileOrder('selected');
-
-  if (!tabOrder || tabOrder.length === 0) {
-    tabOrder = openFiles;
-    await setFileOrder("order", tabOrder);
-  }
-
-
-  for (let i = 0; i < tabOrder.length; i++) {
-    const tabId = tabOrder[i];
-    if (!openFiles.includes(tabId)) continue;
-
-    const f = await get(tabId);
+  const openFiles = new Map(records);
+  const tabOrder = new Set([...(order ?? []), ...openFiles.keys()]);
+  if (!order?.length && openFiles.size) await setFileOrder("order", [...tabOrder]);
+  for (const tabId of tabOrder) {
+    const f = openFiles.get(tabId);
     if (!f) continue;
     const { name, path } = f;
     const edited = f.edited ?? !!f.content;
@@ -101,11 +93,8 @@ const getValues = async () => {
       state: !path ? "new" : edited ? "modified" : "saved",
     });
 
-    if (id == null && i == 0) {
-      id = tabId;
-    }
   }
-  return { id: id && tabs.has(id) ? id : tabs.keys().next().value, tabs };
+  return { id: selected && tabs.has(selected) ? selected : tabs.keys().next().value, tabs };
 };
 
 
@@ -119,7 +108,7 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
   const [tabs, setTabs] = useState<Map<string, Tab>>(new Map<string, Tab>());
   const [currentId, setCurrentId] = useState("");
   const [theme, setTheme] = useState<string>();
-  const loading = useRef(new Map<string, Promise<void>>());
+  const loading = useRef(new Map<string, { path: string }>());
 
   const _newTab = useCallback(async (id: string) => {
     const tab: Tab = {
@@ -384,7 +373,9 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
   useEffect(() => {
     if (!active?.path || active.content !== null || active.state === "error") return;
     const { id, path } = active;
-    if (loading.current.has(id)) return;
+    if (loading.current.get(id)?.path === path) return;
+    const request = { path };
+    loading.current.set(id, request);
 
     function updateLoadedTab(content: string | null) {
       setTabs((previous) => {
@@ -394,16 +385,15 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
       });
     }
 
-    const request = readTextFile(path)
+    void readTextFile(path)
       .then(updateLoadedTab)
       .catch((error) => {
         console.error("Could not load tab", error);
         updateLoadedTab(null);
       })
       .finally(() => {
-        loading.current.delete(id);
+        if (loading.current.get(id) === request) loading.current.delete(id);
       });
-    loading.current.set(id, request);
   }, [active]);
 
   // 2. Initialize theme
