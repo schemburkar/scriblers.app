@@ -103,10 +103,10 @@ export const Text = () => {
           {state === "error" ? "Could not load this file. Use Reload to try again." : "Loading file…"}
         </div>
       )}
-      <footer className="flex min-w-0 shrink-0 items-center gap-3 border-t bg-background px-2 py-0.5 text-xs">
+      <footer className="flex min-w-0 shrink-0 items-center gap-2 bg-background px-2 py-0.5 text-xs">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="min-w-0 max-w-[60%] truncate font-semibold" title={path || name}>{name}</span>
-          <span className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-muted-foreground">
+          <span className="flex shrink-0 items-center gap-1 border-l border-border pl-2 text-[11px] font-medium text-muted-foreground">
             <span
               className={cn(
                 "size-1.5 rounded-full",
@@ -117,10 +117,10 @@ export const Text = () => {
             />
             {saveLabel}
           </span>
-          {path && <span className="min-w-0 truncate text-[11px] text-muted-foreground" title={path}>{path}</span>}
+          {path && <span className="min-w-0 truncate border-l border-border pl-2 text-[11px] text-muted-foreground" title={path}>{path}</span>}
         </div>
         {activeTab.content !== null && (
-          <span className="min-w-0 max-w-[28%] truncate whitespace-nowrap text-[11px] tabular-nums text-muted-foreground">
+          <span className="min-w-0 max-w-[28%] truncate whitespace-nowrap border-l border-border pl-2 text-[11px] tabular-nums text-muted-foreground">
             {activeTab.content.split("\n").length} lines · {activeTab.content.length} chars
           </span>
         )}
