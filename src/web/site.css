@@ -87,16 +87,19 @@
 .note-icon.neutral { color: #7c849a; }
 .preview-editor { display: flex; flex-direction: column; min-width: 0; }
 .preview-editor pre { flex: 1; padding: 20px clamp(12px, 2.2vw, 30px); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.68 ui-monospace, "Cascadia Mono", Consolas, monospace; }
-.preview-status { display: flex; align-items: center; gap: 6px; padding: 4px 6px; color: #5f6679; background: #fcfcfe; font: 10px/1.3 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: nowrap; }
+.preview-status { display: flex; align-items: center; gap: 6px; padding: 2px 7px; color: #5f6679; background: #fcfcfe; font-size: 10px; line-height: 16px; white-space: nowrap; }
 .preview-status > span + span { border-left: 1px solid #d9dde8; padding-left: 6px; }
-.preview-status-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.preview-zoom { margin-left: auto; display: flex; align-items: center; gap: 5px; }
+.preview-status-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 650; color: #202637; }
+.preview-save-state, .preview-zoom { display: flex; flex: none; align-items: center; gap: 5px; }
+.preview-save-state i { width: 6px; height: 6px; border-radius: 50%; background: #8c94a6; }
+.preview-save-state .is-new { background: #bef264; }
+.preview-count { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .preview-query { display: flex; align-items: center; gap: 7px; padding: 6px 7px; border: 1px solid #c9cff4; border-radius: 5px; background: white; color: #3846a7; }
 .preview-query input { min-width: 0; width: 100%; outline: none; color: #202637; font-size: 12px; }
 .preview-query:focus-within { outline: 2px solid #7c8bf2; outline-offset: 1px; }
 .preview-query input:focus-visible { outline: none; }
 .preview-result-count { min-height: 28px; padding: 6px 1px; font-size: 10px; color: #5f6679; }
-.preview-result { display: grid; width: 100%; gap: 2px; padding: 6px; border-radius: 5px; text-align: left; color: #333b51; font-size: 10px; }
+.preview-result { display: grid; width: 100%; gap: 4px; padding: 8px; border-radius: 5px; text-align: left; color: #333b51; font-size: 10px; line-height: 1.5; }
 .preview-result:hover { background: #e6e9fc; }
 .preview-result strong { font-size: 11px; }
 .workspace mark { border-radius: 2px; background: #fce6a7; color: #392d16; }

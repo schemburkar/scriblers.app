@@ -62,9 +62,12 @@ function WorkspacePreview() {
           <div className="preview-editor">
             <pre aria-label={active.name}>{active.text}</pre>
             <div className="preview-status">
-              <span>{active.text.split("\n").length} lines {active.text.length} chars</span>
-              <span className="preview-status-name">{active.name}</span>
-              <span>{active.id === "scratch" ? "New" : "Saved"}</span>
+              <span className="preview-status-name" title={active.name}>{active.name}</span>
+              <span className="preview-save-state">
+                <i className={active.id === "scratch" ? "is-new" : ""} aria-hidden="true" />
+                {active.id === "scratch" ? "New" : "Saved"}
+              </span>
+              <span className="preview-count">{active.text.split("\n").length} lines · {active.text.length} chars</span>
               <span className="preview-zoom"><ZoomOut size={12} /> 100% <ZoomIn size={12} /></span>
             </div>
           </div>
@@ -126,7 +129,7 @@ export function Home() {
         <div className="hero-intro">
           <p>Open a dozen notes. Group the ones that belong together. Find the line you were looking for.</p>
           <div className="hero-actions">
-            <a className="site-primary" href={latestRelease}><ArrowDownToLine size={17} /> Download for Windows</a>
+            <a className="site-primary" href={latestRelease}><ArrowDownToLine size={17} /> Download Windows MSI</a>
             <a className="site-inline" href="#preview">Try the preview <ArrowDown size={15} /></a>
           </div>
         </div>
@@ -136,7 +139,7 @@ export function Home() {
       <FeatureSection id="writing" heading="A quiet place to write." items={writingFeatures} />
       <section className="site-bottom">
         <h2>Open a fresh tab.</h2>
-        <a className="site-primary" href={latestRelease}>Get Scriblers <ArrowRight size={17} /></a>
+        <a className="site-primary" href={latestRelease}>Get the Windows MSI <ArrowRight size={17} /></a>
       </section>
     </main>
   );
