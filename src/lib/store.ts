@@ -19,14 +19,15 @@ export const loadStore = <T>(storeName: string) => {
     const val = await store.delete(key);
     return val;
   };
-  return { get, set, keys, remove };
+  return { get, set, keys, remove, save: () => store.save() };
 };
 
-type OpenFile = {
+export type OpenFile = {
   name: string;
   path?: string;
   hash?: string;
   content?: string;
+  edited?: boolean;
 };
 
 type Settings = {

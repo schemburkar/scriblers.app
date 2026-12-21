@@ -22,11 +22,11 @@ export const useEvents = () => {
       try {
         if (!createCopy && path) {
           await writeTextFile(path, content);
-          saveFile();
+          await saveFile(activeTab.id, content);
         } else {
           await onSaveFileDialog(
             content,
-            (name, path) => saveAsFile(name, path),
+            (name, path) => saveAsFile(activeTab.id, content, name, path),
             path ? undefined : activeTab.name,
           );
         }

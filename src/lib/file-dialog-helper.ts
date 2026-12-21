@@ -55,7 +55,7 @@ export const onOpenFileDialog = async (
 };
 export const onSaveFileDialog = async (
   content: string,
-  callback: (name: string, path: string) => void,
+  callback: (name: string, path: string) => void | Promise<unknown>,
   draftTitle?: string,
 ) => {
   try {
@@ -69,7 +69,7 @@ export const onSaveFileDialog = async (
     });
     if (filePath) {
       await writeTextFile(filePath, content);
-      callback(await basename(filePath), filePath);
+      await callback(await basename(filePath), filePath);
     }
 
     // You can use the file object to read its content

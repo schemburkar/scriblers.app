@@ -1,8 +1,9 @@
 import { OpenFileStore, SettingsStore, FileOrderStore } from "@/lib/store";
+import { createDraftPersistence } from "@/lib/draft-persistence";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, TauriEvent } from "@tauri-apps/api/event";
 import { join, dirname } from "@tauri-apps/api/path";
-// import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { readTextFile, rename as renameFile } from "@tauri-apps/plugin-fs";
 import {
   createContext,
@@ -26,8 +27,8 @@ type TabContextProps = {
     reset?: true | undefined,
     edited?: true | undefined,
   ) => void;
-  saveFile: () => void;
-  saveAsFile: (name: string, path: string) => void;
+  saveFile: (id: string, content: string) => Promise<unknown>;
+  saveAsFile: (id: string, content: string, name: string, path: string) => Promise<unknown>;
   closeTab: (id: string, index?: number) => void;
   toggleTheme: () => void;
   duplicate: (id: string) => void;
@@ -92,7 +93,8 @@ const getValues = async () => {
     const { name, path } = f;
     let content = f.content || "";
     let error = false;
-    if (!content && f.path) {
+    const edited = f.edited ?? !!f.content;
+    if (!edited && f.path) {
       try {
         content = await readTextFile(f.path);
       } catch (err) {
@@ -104,7 +106,7 @@ const getValues = async () => {
       name,
       path,
       content,
-      state: error ? "error" : !path ? "new" : f.content ? "modified" : "saved",
+      state: error ? "error" : !path ? "new" : edited ? "modified" : "saved",
     });
 
     if (id == null && i == 0) {
@@ -117,7 +119,8 @@ const getValues = async () => {
 
 
 export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
-  const { set, remove, get } = OpenFileStore();
+  const [drafts] = useState(createDraftPersistence);
+  const { set, remove } = drafts;
   const { get: getSettings, set: setSettings } = SettingsStore();
   const { get: getFileOrder, set: setFileOrder } = FileOrderStore();
 
@@ -225,7 +228,7 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
   }, []);
 
   const text = useCallback(
-    async (
+    (
       id: string,
       txt: string,
       reset?: true | undefined,
@@ -250,49 +253,33 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
         return newTabs;
       });
 
-      const existing = await get(id);
-      existing &&
-        (await set(id, {
-          ...existing,
-          content: txt,
-          ...(reset ? { state: "" } : {}),
-        }));
+      drafts.schedule(id, reset ? "" : txt, !reset);
     },
-    [],
+    [drafts],
   );
 
-  const saveFile = useCallback(async () => {
-    const activeId = currentId;
-    if (!activeId) return;
-    setTabs((prevTabs) => {
-      const t = prevTabs.get(activeId);
-      if (!t) return prevTabs;
-
-      const newTabs = new Map(prevTabs);
-      newTabs.set(activeId, { ...t, state: "saved" });
-      return newTabs;
-    });
-    const existing = await get(activeId);
-    existing && (await set(activeId, { ...existing, content: "" })); //clear content form store as file is save,
-  }, [currentId]);
-
-  const saveAsFile = useCallback(
-    async (name: string, path: string) => {
-      const activeId = currentId;
-      if (!activeId) return;
+  const markSaved = useCallback(
+    (id: string, content: string, destination?: { name: string; path: string }) => {
       setTabs((prevTabs) => {
-        const t = prevTabs.get(activeId);
+        const t = prevTabs.get(id);
         if (!t) return prevTabs;
-
-        const newTabs = new Map(prevTabs);
-        newTabs.set(activeId, { ...t, name, path, state: "saved" });
-        return newTabs;
+        return new Map(prevTabs).set(id, {
+          ...t,
+          ...destination,
+          state: t.content === content ? "saved" : "modified",
+        });
       });
-      const existing = await get(activeId);
-      existing &&
-        (await set(activeId, { ...existing, name, path, content: "" })); //clear content form store as file is save,
+      return drafts.patch(id, (file) => ({
+        ...destination,
+        ...(!file.edited || file.content === content ? { content: "", edited: false } : {}),
+      }));
     },
-    [currentId],
+    [drafts],
+  );
+  const saveFile = useCallback((id: string, content: string) => markSaved(id, content), [markSaved]);
+  const saveAsFile = useCallback(
+    (id: string, content: string, name: string, path: string) => markSaved(id, content, { name, path }),
+    [markSaved],
   );
 
   const toggleTheme = useCallback(async () => {
@@ -316,6 +303,7 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
       name: tab.name,
       path: tab.path,
       content: tab.state == "saved" ? "" : tab.content,
+      edited: tab.state === "modified",
     });
 
     setFileOrder('order', [...(await getFileOrder('order') || []), tab.id]);
@@ -333,12 +321,11 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
         if (!draft || draft.path) return prev;
         return new Map(prev).set(id, { ...draft, name });
       });
-      await set(id, { name, content: existingTab.content });
+      await drafts.patch(id, () => ({ name }));
       return;
     }
 
     var newPath = await join(await dirname(existingTab.path), name);
-    var tab = { ...existingTab, name: name, path: newPath };
 
     const res = await invoke<boolean>("allow_new_path", { path: newPath });
 
@@ -349,23 +336,41 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
       return;
     }
 
-    setTabs((prev) => {
-      const newTabs = new Map(prev);
-      newTabs.set(tab.id, tab);
-      return newTabs;
-    });
-
     await renameFile(existingTab.path, newPath);
-    set(tab.id, {
-      name: tab.name,
-      path: tab.path,
-      content: tab.state == "saved" ? "" : tab.content,
+    setTabs((prev) => {
+      const tab = prev.get(id);
+      return tab ? new Map(prev).set(id, { ...tab, name, path: newPath }) : prev;
     });
+    await drafts.patch(id, () => ({ name, path: newPath }));
   };
 
   const _getActiveTab = useCallback(() => {
     return getActiveTab({ tabs, currentId });
   }, [tabs, currentId]);
+
+  useEffect(() => {
+    const window = getCurrentWindow();
+    let readyToClose = false;
+    let saving = false;
+    const unlisten = window.onCloseRequested(async (event) => {
+      if (readyToClose) return;
+      event.preventDefault();
+      if (saving) return;
+      saving = true;
+      try {
+        await drafts.save();
+        readyToClose = true;
+        await window.close();
+      } catch (error) {
+        readyToClose = false;
+        console.error("Could not save drafts before closing", error);
+        alert("Scriblers could not save the open tabs. The window is still open.");
+      } finally {
+        saving = false;
+      }
+    });
+    return () => { void unlisten.then((stop) => stop()); };
+  }, [drafts]);
 
   // 1. Initialize tabs - remove 'tabs' from dependencies to prevent loop
   useEffect(() => {
