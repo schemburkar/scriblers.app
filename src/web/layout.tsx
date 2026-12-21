@@ -26,7 +26,7 @@ export function Layout() {
             >
               {dark ? <Sun size={17} /> : <Moon size={17} />}
             </button>
-            <a className="site-nav-download" href={windowsInstaller}><ArrowDownToLine size={15} /> Download MSI</a>
+            <a className="site-nav-download" href={windowsInstaller}><ArrowDownToLine size={15} /> Download</a>
           </div>
         </nav>
       </header>

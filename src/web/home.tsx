@@ -129,7 +129,7 @@ export function Home() {
         <div className="hero-intro">
           <p>Open a dozen notes. Group the ones that belong together. Find the line you were looking for.</p>
           <div className="hero-actions">
-            <a className="site-primary" href={windowsInstaller}><ArrowDownToLine size={17} /> Download Windows MSI</a>
+            <a className="site-primary" href={windowsInstaller}><ArrowDownToLine size={17} /> Download for Windows</a>
             <a className="site-inline" href="#preview">Try the preview <ArrowDown size={15} /></a>
           </div>
         </div>
@@ -139,7 +139,7 @@ export function Home() {
       <FeatureSection id="writing" heading="A quiet place to write." items={writingFeatures} />
       <section className="site-bottom">
         <h2>Open a fresh tab.</h2>
-        <a className="site-primary" href={windowsInstaller}>Get the Windows MSI <ArrowRight size={17} /></a>
+        <a className="site-primary" href={windowsInstaller}>Get the installer <ArrowRight size={17} /></a>
       </section>
     </main>
   );
