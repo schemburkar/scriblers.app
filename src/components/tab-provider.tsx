@@ -343,19 +343,17 @@ export const TabProvider = ({ children }: React.ComponentProps<"div">) => {
 
   useEffect(() => {
     const window = getCurrentWindow();
-    let readyToClose = false;
     let saving = false;
     const unlisten = window.onCloseRequested(async (event) => {
-      if (readyToClose) return;
-      event.preventDefault();
-      if (saving) return;
+      if (saving) {
+        event.preventDefault();
+        return;
+      }
       saving = true;
       try {
         await drafts.save();
-        readyToClose = true;
-        await window.close();
       } catch (error) {
-        readyToClose = false;
+        event.preventDefault();
         console.error("Could not save drafts before closing", error);
         alert("Scriblers could not save the open tabs. The window is still open.");
       } finally {

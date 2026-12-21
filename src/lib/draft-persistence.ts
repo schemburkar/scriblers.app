@@ -5,26 +5,22 @@ export function createDraftPersistence() {
   const pending = new Map<string, Partial<OpenFile>>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writes = Promise.resolve();
-  let writeError: unknown;
 
   function enqueue(operation: () => Promise<unknown>) {
     const write = writes.then(operation);
-    writes = write.then(() => {}, (error) => {
-      writeError = error;
-      console.error("Could not persist tab", error);
-    });
+    writes = write.then(() => {}, (error) => console.error("Could not persist tab", error));
     return write;
   }
 
   function flush() {
     clearTimeout(timer);
     timer = undefined;
-    const batch = [...pending];
-    pending.clear();
     return enqueue(async () => {
-      for (const [id, patch] of batch) {
+      for (const [id, patch] of [...pending]) {
+        if (pending.get(id) !== patch) continue;
         const file = await store.get(id);
         if (file) await store.set(id, { ...file, ...patch });
+        if (pending.get(id) === patch) pending.delete(id);
       }
     });
   }
@@ -36,10 +32,13 @@ export function createDraftPersistence() {
       return enqueue(() => store.remove(id));
     },
     patch(id: string, patch: (file: OpenFile) => Partial<OpenFile>) {
-      if (pending.size) void flush().catch(() => {});
       return enqueue(async () => {
         const file = await store.get(id);
-        if (file) await store.set(id, { ...file, ...patch(file) });
+        if (!file) return;
+        const draft = pending.get(id);
+        const current = { ...file, ...draft };
+        await store.set(id, { ...current, ...patch(current) });
+        if (pending.get(id) === draft) pending.delete(id);
       });
     },
     schedule(id: string, content: string, edited: boolean) {
@@ -49,7 +48,6 @@ export function createDraftPersistence() {
     async save() {
       do {
         await flush();
-        if (writeError) throw writeError;
         await enqueue(() => store.save());
       } while (pending.size);
     },
