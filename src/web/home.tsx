@@ -46,8 +46,8 @@ function WorkspacePreview() {
     <div className="workspace-stage" id="preview">
       <div className="workspace">
         <div className="preview-titlebar">
-          <div className="preview-menu" aria-hidden="true"><span>File</span><span>Edit</span><span>View</span><span>Help</span></div>
           <span><img src="/Square71x71Logo.png" width="17" height="17" alt="" /> Scriblers</span>
+          <div className="preview-menu" aria-hidden="true"><span>File</span><span>Edit</span><span>View</span><span>Help</span></div>
           <div aria-hidden="true"><Minus size={12} /><Square size={10} /><X size={13} /></div>
         </div>
         <div className="preview-body">
@@ -60,7 +60,7 @@ function WorkspacePreview() {
             <div className="preview-ungrouped">{tabRow(notes[4])}</div>
           </nav>
           <div className="preview-editor">
-            <pre aria-label={active.name}><Highlight text={active.text} query={term} /></pre>
+            <pre aria-label={active.name}>{active.text}</pre>
             <div className="preview-status">
               <span>{active.text.split("\n").length} lines {active.text.length} chars</span>
               <span className="preview-status-name">{active.name}</span>
