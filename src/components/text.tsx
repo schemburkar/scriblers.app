@@ -106,13 +106,15 @@ export const Text = () => {
       <footer className="flex min-w-0 shrink-0 items-center gap-3 border-t bg-background px-2 py-0.5 text-xs">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="min-w-0 max-w-[60%] truncate font-semibold" title={path || name}>{name}</span>
-          <span className={cn(
-            "flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-medium",
-            state === "modified" ? "bg-amber-500/15 text-amber-800 dark:text-amber-200" :
-            state === "new" ? "bg-sky-500/15 text-sky-800 dark:text-sky-200" :
-            state === "error" ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground",
-          )}>
-            <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
+          <span className="flex shrink-0 items-center gap-1 rounded-sm bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                state === "modified" ? "bg-amber-300" : state === "new" ? "bg-lime-300" :
+                state === "error" ? "bg-destructive" : "bg-muted-foreground/50",
+              )}
+              aria-hidden="true"
+            />
             {saveLabel}
           </span>
           {path && <span className="min-w-0 truncate text-[11px] text-muted-foreground" title={path}>{path}</span>}
