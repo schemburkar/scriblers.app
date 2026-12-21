@@ -3,7 +3,7 @@ import {
   ArrowDown, ArrowDownToLine, ArrowRight, ChevronDown, FileText, Folder,
   GripVertical, LockKeyhole, Minus, ScanLine, Search, ShieldCheck, Square, X, ZoomIn, ZoomOut,
 } from "lucide-react";
-import { latestRelease } from "./data";
+import { windowsInstaller } from "./data";
 
 const notes = [
   { id: "launch", name: "Launch checklist.txt", color: "lilac", text: "Launch checklist\n\n[ ] Confirm the launch date with Alex\n[x] Update the download page\n[x] Export screenshots in both themes\n[ ] Send the release notes\n\nKeep the announcement short. Lead with\nwhat changed and where to try it." },
@@ -129,7 +129,7 @@ export function Home() {
         <div className="hero-intro">
           <p>Open a dozen notes. Group the ones that belong together. Find the line you were looking for.</p>
           <div className="hero-actions">
-            <a className="site-primary" href={latestRelease}><ArrowDownToLine size={17} /> Download Windows MSI</a>
+            <a className="site-primary" href={windowsInstaller}><ArrowDownToLine size={17} /> Download Windows MSI</a>
             <a className="site-inline" href="#preview">Try the preview <ArrowDown size={15} /></a>
           </div>
         </div>
@@ -139,7 +139,7 @@ export function Home() {
       <FeatureSection id="writing" heading="A quiet place to write." items={writingFeatures} />
       <section className="site-bottom">
         <h2>Open a fresh tab.</h2>
-        <a className="site-primary" href={latestRelease}>Get the Windows MSI <ArrowRight size={17} /></a>
+        <a className="site-primary" href={windowsInstaller}>Get the Windows MSI <ArrowRight size={17} /></a>
       </section>
     </main>
   );

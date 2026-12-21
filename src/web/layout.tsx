@@ -1,7 +1,7 @@
 import { ArrowDownToLine, ArrowUpRight, Moon, Sun } from "lucide-react";
 import { useState } from "react";
 import { Link, Outlet } from "react-router-dom";
-import { latestRelease, repository } from "./data";
+import { latestRelease, repository, windowsInstaller } from "./data";
 import "./site.css";
 
 export function Layout() {
@@ -26,7 +26,7 @@ export function Layout() {
             >
               {dark ? <Sun size={17} /> : <Moon size={17} />}
             </button>
-            <a className="site-nav-download" href={latestRelease}><ArrowDownToLine size={15} /> Download MSI</a>
+            <a className="site-nav-download" href={windowsInstaller}><ArrowDownToLine size={15} /> Download MSI</a>
           </div>
         </nav>
       </header>
