@@ -1,4 +1,7 @@
-use crate::storage::{self, Record};
+use crate::{
+    appearance, dialogs,
+    storage::{self, Record},
+};
 use eframe::egui;
 use regex::{Regex, RegexBuilder};
 use ropey::Rope;
@@ -132,110 +135,209 @@ impl Search {
             self.hits = hits;
             self.result = None;
         }
+        let max_width = (ctx.available_rect().width() - 208.).clamp(200., 520.);
         egui::SidePanel::right("search")
-            .default_width(310.)
-            .min_width(180.)
+            .default_width(320_f32.min(max_width))
+            .width_range(204_f32.min(max_width)..=max_width)
+            .frame(
+                egui::Frame::side_top_panel(&ctx.style())
+                    .inner_margin(0)
+                    .fill(appearance::panel_fill(ctx.style().visuals.dark_mode)),
+            )
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong("Search Open Tabs");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("×").clicked() {
-                            self.open = false
-                        }
-                    });
-                });
-                let input = ui.add(
-                    egui::TextEdit::singleline(&mut self.query)
-                        .hint_text("Search names and text…")
-                        .desired_width(f32::INFINITY),
-                );
-                if self.focus {
-                    input.request_focus();
-                    self.focus = false;
-                }
-                if input.changed() {
-                    self.hits.clear();
-                    self.refresh();
-                }
-                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    self.open = false;
-                }
-                if input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    pick = self.hits.first().cloned()
-                }
-                if self.due.is_some() || self.result.is_some() {
-                    ui.weak("Searching…");
-                    ctx.request_repaint_after(Duration::from_millis(60));
-                } else if !self.query.trim().is_empty() {
-                    ui.weak(match self.hits.len() {
-                        0 => "No matching tabs".into(),
-                        1 => "1 matching tab".into(),
-                        n => format!("{n} matching tabs"),
-                    });
-                }
-                ui.separator();
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for h in &self.hits {
-                        let r = ui
-                            .push_id(h.id, |ui| {
-                                ui.vertical(|ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.style_mut().interaction.selectable_labels = false;
-                                    ui.add(
-                                        egui::Label::new(egui::RichText::new(&h.name).strong())
-                                            .truncate(),
+                egui::Frame::new()
+                    .inner_margin(egui::Margin {
+                        left: 16,
+                        right: 16,
+                        top: 10,
+                        bottom: 7,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(appearance::strong("Search Open Tabs", 15.));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let (rect, r) = ui.allocate_exact_size(
+                                        egui::vec2(30., 30.),
+                                        egui::Sense::click(),
                                     );
-                                    if !h.path.is_empty() {
-                                        ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(&h.path).weak().small(),
-                                            )
-                                            .truncate(),
+                                    r.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::WidgetType::Button,
+                                            true,
+                                            "Close search",
+                                        )
+                                    });
+                                    if r.hovered() || r.has_focus() {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            6.,
+                                            ui.visuals().widgets.hovered.weak_bg_fill,
                                         );
                                     }
-                                    if let Some((_, _, term)) = &h.range {
-                                        let mut job = egui::text::LayoutJob::default();
-                                        for (s, highlight) in
-                                            [(&h.before, false), (term, true), (&h.after, false)]
-                                        {
-                                            job.append(
-                                                &s.replace(['\n', '\r'], " "),
-                                                0.,
-                                                egui::TextFormat {
-                                                    color: ui.visuals().text_color(),
-                                                    background: if highlight {
-                                                        ui.visuals().selection.bg_fill
-                                                    } else {
-                                                        egui::Color32::TRANSPARENT
-                                                    },
-                                                    ..Default::default()
-                                                },
-                                            );
-                                        }
-                                        ui.label(job);
+                                    if r.has_focus() {
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            6.,
+                                            egui::Stroke::new(1.5_f32, appearance::focus(ui)),
+                                            egui::StrokeKind::Inside,
+                                        );
                                     }
-                                })
-                                .response
-                                .interact(egui::Sense::click())
-                            })
-                            .inner;
-                        if r.hovered() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand)
+                                    appearance::icon(ui, rect.center(), "x", appearance::ink(ui));
+                                    if r.on_hover_text("Close search (Esc)").clicked() {
+                                        self.open = false
+                                    }
+                                },
+                            );
+                        });
+                        ui.add_space(5.);
+                        let input = dialogs::text_field(
+                            ui,
+                            &mut self.query,
+                            "Search open tabs",
+                            "Search open tabs…",
+                            ui.available_width(),
+                            &mut self.focus,
+                            false,
+                        );
+                        if input.changed() {
+                            self.hits.clear();
+                            self.refresh();
                         }
-                        if r.clicked()
-                            || (r.contains_pointer() && ui.input(|i| i.pointer.primary_clicked()))
+                        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
                         {
-                            pick = Some(h.clone())
+                            self.open = false
                         }
-                        ui.separator();
-                    }
-                });
+                        if input.lost_focus()
+                            && ui.input_mut(|i| {
+                                i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                            })
+                        {
+                            pick = self.hits.first().cloned()
+                        }
+                        ui.add_space(4.);
+                        let label = if self.due.is_some() || self.result.is_some() {
+                            ctx.request_repaint_after(Duration::from_millis(65));
+                            "Searching…".into()
+                        } else if self.query.trim().is_empty() {
+                            String::new()
+                        } else {
+                            match self.hits.len() {
+                                0 => "No matching tabs".into(),
+                                1 => "1 matching tab".into(),
+                                n => format!("{n} matching tabs"),
+                            }
+                        };
+                        ui.label(
+                            egui::RichText::new(label)
+                                .size(12.5)
+                                .color(appearance::muted(ui)),
+                        );
+                    });
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                for h in &self.hits {
+                                    let r = ui.push_id(h.id, |ui| hit_card(ui, h)).inner;
+                                    if r.clicked() {
+                                        pick = Some(h.clone());
+                                    }
+                                    ui.add_space(4.);
+                                }
+                            });
+                    });
             });
         if !self.open {
             self.refresh()
         }
         pick
     }
+}
+
+fn hit_card(ui: &mut egui::Ui, h: &Hit) -> egui::Response {
+    let bg = ui.painter().add(egui::Shape::Noop);
+    let r = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(11, 9))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.style_mut().interaction.selectable_labels = false;
+            ui.spacing_mut().item_spacing.y = 4.;
+            ui.add(egui::Label::new(appearance::strong(&h.name, 14.5)).truncate());
+            if !h.path.is_empty() {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&h.path)
+                            .size(12.)
+                            .color(appearance::muted(ui)),
+                    )
+                    .truncate(),
+                );
+            }
+            if let Some((_, _, term)) = &h.range {
+                let mut job = egui::text::LayoutJob::default();
+                job.wrap.max_rows = 2;
+                job.wrap.break_anywhere = true;
+                let (gold, ink) = if ui.visuals().dark_mode {
+                    (
+                        egui::Color32::from_rgb(104, 79, 25),
+                        egui::Color32::from_rgb(255, 239, 191),
+                    )
+                } else {
+                    (
+                        egui::Color32::from_rgb(255, 229, 144),
+                        egui::Color32::from_rgb(69, 42, 8),
+                    )
+                };
+                for (s, highlight) in [(&h.before, false), (term, true), (&h.after, false)] {
+                    job.append(
+                        &s.replace(['\r', '\n'], " "),
+                        0.,
+                        egui::TextFormat {
+                            font_id: egui::FontId::proportional(13.),
+                            line_height: Some(18.),
+                            color: if highlight {
+                                ink
+                            } else {
+                                appearance::muted(ui)
+                            },
+                            background: if highlight {
+                                gold
+                            } else {
+                                egui::Color32::TRANSPARENT
+                            },
+                            ..Default::default()
+                        },
+                    );
+                }
+                ui.label(job);
+            }
+        })
+        .response
+        .interact(egui::Sense::click());
+    r.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Open {}", h.name))
+    });
+    if r.hovered() || r.has_focus() {
+        ui.painter().set(
+            bg,
+            egui::Shape::rect_filled(r.rect, 7., ui.visuals().widgets.hovered.weak_bg_fill),
+        );
+        if r.has_focus() {
+            ui.painter().rect_stroke(
+                r.rect,
+                7.,
+                egui::Stroke::new(1.5_f32, appearance::focus(ui)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 #[cfg(test)]

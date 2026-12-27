@@ -2,24 +2,13 @@ use super::*;
 use Action::*;
 use egui::{Align, Key, Layout, Modifiers, RichText, Ui};
 
-fn item(ui: &mut Ui, label: &str, key: &str, enabled: bool) -> bool {
-    if ui
-        .add_enabled(enabled, egui::Button::new(label).shortcut_text(key))
-        .clicked()
-    {
-        ui.close();
-        true
-    } else {
-        false
-    }
-}
 impl App {
     fn check_updates(&mut self) {
         self.check_at = None;
         self.update = updates::State::Checking;
         self.worker(|| Event::Update(updates::check()));
     }
-    fn update_panel(&mut self, ui: &mut Ui) {
+    pub(super) fn update_panel(&mut self, ui: &mut Ui) {
         use updates::State::*;
         match &self.update {
             Checking => {
@@ -57,7 +46,7 @@ impl App {
             }
         }
     }
-    fn zoom_by(&mut self, amount: f32) {
+    pub(super) fn zoom_by(&mut self, amount: f32) {
         self.zoom = if amount == 0. {
             100.
         } else {
@@ -67,6 +56,15 @@ impl App {
     }
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let id = self.selected;
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F6)) {
+            if self.sidebar.has_focus(ctx) {
+                if let Some(t) = self.tab(id) {
+                    t.editor.request_focus();
+                }
+            } else {
+                self.sidebar.focus_active(id);
+            }
+        }
         let key = |k, shift| {
             ctx.input_mut(|i| {
                 i.consume_key(
@@ -79,6 +77,15 @@ impl App {
                 )
             })
         };
+        if key(Key::Plus, false) || key(Key::Equals, false) {
+            self.zoom_by(5.)
+        }
+        if key(Key::Minus, false) {
+            self.zoom_by(-5.)
+        }
+        if key(Key::Num0, false) {
+            self.zoom_by(0.)
+        }
         if key(Key::F, true) {
             self.search.open()
         }
@@ -158,15 +165,27 @@ impl App {
                                 .show(ui, |ui| {
                                     ui.set_width(380.);
                                     ui.horizontal(|ui| {
-                                        ui.colored_label(
-                                            self.sidebar
-                                                .color(id)
-                                                .unwrap_or(ui.visuals().text_color()),
-                                            if t.dirty() { "●" } else { "≡" },
+                                        let (_, file) = ui.allocate_space(egui::vec2(16., 16.));
+                                        appearance::icon(
+                                            ui,
+                                            file.center(),
+                                            "file",
+                                            self.sidebar.color(id).unwrap_or(appearance::muted(ui)),
                                         );
+                                        if matches!(t.state(), "New" | "Edited") {
+                                            let (_, dot) = ui.allocate_space(egui::vec2(8., 12.));
+                                            ui.painter().circle_filled(
+                                                dot.center(),
+                                                3.2,
+                                                appearance::state_color(ui, t.state()),
+                                            );
+                                        }
                                         ui.add(
-                                            egui::Label::new(RichText::new(&t.meta.name).strong())
-                                                .truncate(),
+                                            egui::Label::new(appearance::strong(
+                                                &t.meta.name,
+                                                13.5,
+                                            ))
+                                            .truncate(),
                                         );
                                     });
                                     if let Some(p) = &t.meta.path {
@@ -188,336 +207,139 @@ impl App {
             });
     }
     fn menu(&mut self, ctx: &egui::Context) {
-        let id = self.selected;
-        let backed = self.tab(id).is_some_and(|t| t.meta.path.is_some());
-        let ready = self.tab(id).is_some_and(|t| !t.meta.unloaded && !t.loading);
-        egui::TopBottomPanel::top("menu").show(ctx, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                ui.strong("Scriblers");
-                ui.separator();
-                ui.menu_button("File", |ui| {
-                    ui.set_min_width(225.);
-                    if item(ui, "New File", "Ctrl+N", true) {
-                        self.action(New)
+        egui::TopBottomPanel::top("menu")
+            .exact_height(31.)
+            .frame(
+                egui::Frame::side_top_panel(&ctx.style())
+                    .inner_margin(egui::Margin::symmetric(7, 2)),
+            )
+            .show(ctx, |ui| {
+                ui.spacing_mut().interact_size.y = 26.;
+                egui::MenuBar::new().ui(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.;
+                    if self.compact_title {
+                        appearance::logo(ui);
+                        ui.label(appearance::strong("Scriblers", 13.5));
+                        ui.add_space(4.);
                     }
-                    if item(ui, "New Group…", "", true) {
-                        self.sidebar.create_group()
-                    }
-                    if item(ui, "Open File…", "Ctrl+O", true) {
-                        self.action(Open)
-                    }
-                    if item(ui, "Save", "Ctrl+S", ready) {
-                        self.action(Save(id))
-                    }
-                    if item(ui, "Save As…", "Ctrl+Shift+S", ready) {
-                        self.action(SaveAs(id))
-                    }
-                    ui.separator();
-                    if item(
-                        ui,
-                        if backed {
-                            "Rename File…"
-                        } else {
-                            "Rename Tab…"
-                        },
-                        "",
-                        true,
-                    ) {
-                        self.action(Rename(id))
-                    }
-                    if item(ui, "Reload File", "", backed) {
-                        self.action(Reload(id))
-                    }
-                    if item(ui, "Duplicate", "", true) {
-                        self.action(Duplicate(id))
-                    }
-                    if item(ui, "Copy Path", "", backed) {
-                        self.action(CopyPath(id))
-                    }
-                    if item(ui, "Copy File Name", "", true) {
-                        self.action(CopyName(id))
-                    }
-                    ui.separator();
-                    if item(ui, "Close Tab", "Ctrl+W", true) {
-                        self.action(Close(id))
-                    }
-                    if item(ui, "Close Window", "Alt+F4", true) {
-                        self.quitting = true;
-                    }
-                });
-                ui.menu_button("Edit", |ui| {
-                    ui.set_min_width(224.);
-                    for (label, key, cmd) in [
-                        ("Undo", "Z", "undo"),
-                        ("Redo", "Y", "redo"),
-                        ("Cut", "X", "cut"),
-                        ("Copy", "C", "copy"),
-                        ("Paste", "V", "paste"),
-                        ("Select All", "A", "select_all"),
-                    ] {
-                        if item(ui, label, &format!("Ctrl+{key}"), ready)
-                            && let Some(t) = self.tab(id)
+
+                    self.top_menus(ui, ctx);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 3.;
+                        if self.compact_title {
+                            appearance::caption(ui);
+                            ui.separator();
+                        }
+                        if appearance::control(ui, "Search open tabs (Ctrl+Shift+F)", "⌕").clicked()
                         {
-                            t.editor.command(cmd);
-                            t.editor.request_focus();
-                            self.changed();
-                            self.search.refresh();
+                            self.search.open()
                         }
-                    }
-                    ui.separator();
-                    if item(ui, "Search Open Tabs", "Ctrl+Shift+F", true) {
-                        self.search.open()
-                    }
-                });
-                ui.menu_button("View", |ui| {
-                    ui.set_min_width(230.);
-                    for (label, amount) in [("Zoom In", 5.), ("Zoom Out", -5.), ("Reset Zoom", 0.)]
-                    {
-                        if item(ui, label, "", true) {
-                            self.zoom_by(amount)
+                        if matches!(
+                            self.update,
+                            updates::State::Available(_) | updates::State::Ready(_)
+                        ) && ui.button("Update available").clicked()
+                        {
+                            self.dialog = Some(Dialog::Help("Check for Updates"))
                         }
-                    }
-                    ui.separator();
-                    if item(ui, "Toggle Sidebar", "Ctrl+B", true) {
-                        self.sidebar.collapsed ^= true
-                    }
-                    if item(ui, "Toggle Theme", "Ctrl+T", true) {
-                        self.action(ToggleTheme)
-                    }
-                    if ui
-                        .checkbox(
-                            &mut self.sidebar.show_drag_handles,
-                            "Show Drag Handles   Ctrl+Shift+H",
-                        )
-                        .changed()
-                    {
-                        self.changed()
-                    }
-                    if ui.checkbox(&mut self.wrap, "Word Wrap").changed() {
-                        self.changed()
-                    }
-                    if ui
-                        .add_enabled(
-                            cfg!(windows),
-                            egui::Checkbox::new(&mut self.spell, "Spell Check"),
-                        )
-                        .changed()
-                    {
-                        self.changed()
-                    }
-                });
-                ui.menu_button("Help", |ui| {
-                    for label in [
-                        "Keyboard Shortcuts",
-                        "About",
-                        "Open Source Credits",
-                        "Check for Updates",
-                    ] {
-                        if item(ui, label, "", true) {
-                            self.dialog = Some(Dialog::Help(label))
+                        if self.persisting {
+                            ui.weak("Saving drafts…");
                         }
-                    }
-                    ui.hyperlink_to("scriblers.app", "https://scriblers.app?rel=app");
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .button("Search tabs")
-                        .on_hover_text("Ctrl+Shift+F")
-                        .clicked()
-                    {
-                        self.search.open()
-                    }
-                    if matches!(
-                        self.update,
-                        updates::State::Available(_) | updates::State::Ready(_)
-                    ) && ui.button("Update available").clicked()
-                    {
-                        self.dialog = Some(Dialog::Help("Check for Updates"))
-                    }
-                    if self.persisting {
-                        ui.weak("Saving drafts…");
-                    }
+                        if self.compact_title {
+                            appearance::drag_area(ui);
+                        }
+                    });
                 });
             });
-        });
     }
     fn footer(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if let Some(t) = self.tabs.iter().find(|t| t.meta.id == self.selected) {
-                    let state = if t.loading {
-                        "Loading"
-                    } else if t.saving {
-                        "Saving"
-                    } else if t.meta.unloaded {
-                        "Unavailable"
-                    } else if t.dirty() {
-                        "Edited"
-                    } else if t.meta.path.is_none() {
-                        "New"
-                    } else {
-                        "Saved"
-                    };
-                    ui.add_sized(
-                        [ui.available_width().min(160.), 22.],
-                        egui::Label::new(RichText::new(&t.meta.name).strong().small()).truncate(),
-                    )
-                    .on_hover_text(&t.meta.name);
-                    ui.separator();
-                    ui.small(state);
-                    let path = t
-                        .meta
-                        .path
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default();
-                    let stats = format!(
-                        "{} lines  ·  {} chars",
-                        t.editor.text.len_lines(),
-                        t.editor.text.len_chars()
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("+").clicked() {
-                            self.zoom_by(5.)
-                        }
-                        if ui.small_button(format!("{}%", self.zoom)).clicked() {
-                            self.zoom_by(0.)
-                        }
-                        if ui.small_button("−").clicked() {
-                            self.zoom_by(-5.)
-                        }
-                        ui.separator();
-                        ui.small(stats);
-                        ui.separator();
-                        ui.add(egui::Label::new(RichText::new(&path).small().weak()).truncate())
-                            .on_hover_text(path);
-                    });
-                }
-            });
-        });
-    }
-    fn dialogs(&mut self, ctx: &egui::Context) {
-        self.sidebar.show_dialog(ctx);
-        let Some(mut d) = self.dialog.take() else {
+        let Some(t) = self.tabs.iter().find(|t| t.meta.id == self.selected) else {
             return;
         };
-        let mut done = false;
-        egui::Modal::new("dialog".into()).show(ctx, |ui| {
-            ui.set_width(365.);
-            match &mut d {
-                Dialog::Rename(id, name, first) => {
-                    ui.heading("Rename");
-                    let r = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
-                    if *first {
-                        r.request_focus();
-                        *first = false
-                    }
-                    if ui.button("Rename").clicked()
-                        || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
-                    {
-                        match self.rename(*id, name) {
-                            Ok(()) => done = true,
-                            Err(e) => self.error = Some(e),
+        let state = t.state();
+        let name = t.meta.name.clone();
+        let path = t
+            .meta
+            .path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let stats = format!(
+            "{} lines  ·  {} chars",
+            t.editor.text.len_lines(),
+            t.editor.text.len_chars()
+        );
+        let loaded = !t.meta.unloaded;
+        egui::TopBottomPanel::bottom("status")
+            .frame(
+                egui::Frame::side_top_panel(&ctx.style())
+                    .inner_margin(egui::Margin::symmetric(7, 1)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.;
+                    let width = ui.available_width();
+                    let reserved = if width > 490. { 365. } else { 215. };
+                    let text = appearance::strong(&name, 12.5);
+                    let cap = ui
+                        .painter()
+                        .layout_no_wrap(
+                            name.clone(),
+                            egui::FontId::proportional(12.5),
+                            appearance::ink(ui),
+                        )
+                        .size()
+                        .x
+                        + 6.;
+                    ui.add_sized(
+                        [cap.min((width - reserved).max(32.)).min(width * 0.38), 24.],
+                        egui::Label::new(text).truncate(),
+                    )
+                    .on_hover_text(&name);
+                    ui.separator();
+                    let (_, dot) = ui.allocate_space(egui::vec2(9., 12.));
+                    ui.painter().circle_filled(
+                        dot.center(),
+                        3.3,
+                        appearance::state_color(ui, state),
+                    );
+                    ui.label(RichText::new(state).size(12.).color(appearance::muted(ui)));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.;
+                        if appearance::control(ui, "Zoom in (Ctrl++)", "zoom-in").clicked() {
+                            self.zoom_by(5.)
                         }
-                    }
-                }
-                Dialog::Close(id) | Dialog::Reload(id) => {
-                    let id = *id;
-                    let close = matches!(d, Dialog::Close(_));
-                    ui.heading("Discard unsaved changes?");
-                    if let Some(t) = self.tab(id) {
-                        ui.label(&t.meta.name);
-                    }
-                    if ui
-                        .button(if close {
-                            "Discard and close"
-                        } else {
-                            "Discard and reload"
-                        })
+                        if appearance::control(
+                            ui,
+                            &format!("Reset zoom (Ctrl+0), currently {}%", self.zoom),
+                            &format!("{}%", self.zoom),
+                        )
                         .clicked()
-                    {
-                        if close {
-                            self.close(id)
-                        } else {
-                            self.load(id)
+                        {
+                            self.zoom_by(0.)
                         }
-                        done = true;
-                    }
-                }
-                Dialog::Help(title) => {
-                    ui.heading(*title);
-                    match *title {
-                        "Keyboard Shortcuts" => {
-                            egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
-                                for (key, action) in [
-                                    ("N", "New tab"),
-                                    ("O", "Open files"),
-                                    ("Tab / Shift+Tab", "Cycle through tabs"),
-                                    ("S", "Save"),
-                                    ("Shift+S", "Save as"),
-                                    ("W", "Close tab"),
-                                    ("T", "Toggle theme"),
-                                    ("B", "Toggle sidebar"),
-                                    ("Shift+F", "Search open tabs"),
-                                    ("Shift+H", "Toggle drag handles"),
-                                    ("Z / Y", "Undo / Redo"),
-                                ] {
-                                    ui.monospace(format!("Ctrl+{key}"));
-                                    ui.label(action);
-                                    ui.end_row();
-                                }
+                        if appearance::control(ui, "Zoom out (Ctrl+−)", "zoom-out").clicked() {
+                            self.zoom_by(-5.)
+                        }
+                        if loaded && width > 490. {
+                            ui.separator();
+                            ui.label(RichText::new(stats).size(12.).color(appearance::muted(ui)));
+                        }
+                        if !path.is_empty() && ui.available_width() > 44. {
+                            ui.separator();
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                ui.separator();
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&path).size(12.).color(appearance::muted(ui)),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&path);
                             });
                         }
-                        "About" => {
-                            ui.label(concat!("Scriblers Native ", env!("CARGO_PKG_VERSION")));
-                            ui.label("A native Rust edition of Scriblers by Shubham Schemburkar.");
-                            ui.hyperlink_to(
-                                "GNU AGPL v3",
-                                "https://github.com/schemburkar/scriblers.app/blob/main/LICENSE",
-                            );
-                        }
-                        "Open Source Credits" => {
-                            for name in [
-                                "eframe",
-                                "egui",
-                                "ropey",
-                                "arboard",
-                                "rfd",
-                                "directories",
-                                "serde",
-                                "serde_json",
-                                "tempfile",
-                                "regex",
-                                "windows",
-                                "ureq",
-                                "sha2",
-                                "base64",
-                                "minisign-verify",
-                                "semver",
-                                "unicode-segmentation",
-                            ] {
-                                ui.hyperlink_to(name, format!("https://crates.io/crates/{name}"));
-                            }
-                        }
-                        _ => self.update_panel(ui),
-                    }
-                }
-            }
-            if ui
-                .button(if matches!(d, Dialog::Help(_)) {
-                    "Close"
-                } else {
-                    "Cancel"
-                })
-                .clicked()
-                || ui.input(|i| i.key_pressed(Key::Escape))
-            {
-                done = true;
-            }
-        });
-        if !done {
-            self.dialog = Some(d)
-        }
+                    });
+                });
+            });
     }
 }
 impl eframe::App for App {
@@ -591,16 +413,26 @@ impl App {
                 .resizable(false)
         } else {
             egui::SidePanel::left("files")
-                .width_range(160.0..=500.)
-                .default_width(224.)
+                .width_range(
+                    166.0..=if self.search.open {
+                        (ctx.screen_rect().width() - 468.).clamp(166., 500.)
+                    } else {
+                        (ctx.screen_rect().width() - 300.).clamp(166., 500.)
+                    },
+                )
+                .default_width(194.)
         };
         if let Some(action) = panel
+            .frame(
+                egui::Frame::side_top_panel(&ctx.style())
+                    .inner_margin(8)
+                    .fill(appearance::panel_fill(ctx.style().visuals.dark_mode)),
+            )
             .show(ctx, |ui| self.sidebar.show(ui, &info, self.selected))
             .inner
         {
             self.action(action)
         }
-        self.footer(ctx);
         if self.search.open {
             let tabs = &self.tabs;
             if let Some(hit) = self
@@ -615,11 +447,17 @@ impl App {
                     }
                 }
             }
+            if !self.search.open
+                && let Some(t) = self.tab(self.selected)
+            {
+                t.editor.request_focus();
+            }
         }
+        self.footer(ctx);
         let interactive =
             self.dialog.is_none() && !self.sidebar.dialog_open() && self.switch.is_none();
         egui::CentralPanel::default()
-            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(3))
+            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(2))
             .show(ctx, |ui| {
                 let Some(t) = self.tabs.iter_mut().find(|t| t.meta.id == self.selected) else {
                     return;
@@ -643,7 +481,7 @@ impl App {
                 e.word_wrap = self.wrap;
                 e.spell = self.spell;
                 ui.push_id(t.meta.id, |ui| {
-                    e.show(ui, 15. * self.zoom / 100., interactive)
+                    e.show(ui, 14. * self.zoom / 100., interactive, &t.meta.name)
                 });
                 if old.0 != e.revision {
                     self.search.refresh();
@@ -652,8 +490,20 @@ impl App {
                     self.changed();
                 }
             });
+        if self.compact_title {
+            appearance::resize(ctx);
+        }
         self.switcher(ctx);
+        let modal_open = self.dialog.is_some() || self.sidebar.dialog_open();
         self.dialogs(ctx);
+        if modal_open
+            && self.dialog.is_none()
+            && !self.sidebar.dialog_open()
+            && let Some(t) = self.tab(self.selected)
+        {
+            t.editor.request_focus();
+            ctx.request_repaint();
+        }
         if before != self.sidebar.value() {
             self.changed()
         }

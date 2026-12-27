@@ -26,6 +26,15 @@ The default Windows profile is `%APPDATA%\app.scriblers.native`. With no native 
 | Recovery | Background draft snapshots, atomic manifest replacement, close-time flush, per-tab caret and selection restore, theme, zoom and view preferences |
 | Desktop | Light and dark themes, system default on first use, status bar, shortcuts, credits, Windows installer, Open With registration and signed update manifest support |
 
+## Keyboard and accessibility
+
+On Windows, the compact title bar combines the app menu and window controls. Uncheck **View → Compact title bar** to use the system frame for the current session.
+
+- Press **F6** to move between the editor and the active sidebar row. Use **Up** and **Down** to navigate and **Enter** to activate. **Left** and **Right** collapse and expand folders.
+- **Alt+Up** and **Alt+Down** reorder the focused sidebar item. **Ctrl+Shift+H** toggles drag handles.
+- **Ctrl++**, **Ctrl+−** and **Ctrl+0** zoom in, zoom out and reset the editor text size.
+- Windows accessibility tools receive named controls, file state, folder expansion, and the editor's visible text and selection. For large documents, the accessibility tree follows the viewport. Selections that extend offscreen are clipped to that range.
+
 ## Verify
 
 ```powershell
@@ -46,7 +55,7 @@ The optional `-Sign` switch uses the repository's Tauri signing CLI and its sign
 
 - The native editor uses a fixed cell grid. Lines over 4,096 characters use arithmetic wrapping and single-cell tabs. Complex script shaping, bidirectional text, IME and assistive technology need side-by-side testing. The undo stack retains 100 edit groups per tab during the session.
 - A loaded file resides in memory. The port virtualizes rendering and processes I/O off the UI thread. Very large clipboard operations, editing while wrap indexes rebuild, and files near the machine's memory limit need further testing.
-- The standard window frame, native menus and dialogs differ visually from the WebView. Closing or reloading an edited tab asks before discarding changes. The file status counts Unicode scalar values, while JavaScript counts UTF-16 code units.
+- The title bar, native menus and dialogs differ visually from the WebView. Closing or reloading an edited tab asks before discarding changes. The file status counts Unicode scalar values, while JavaScript counts UTF-16 code units.
 - Windows spell checking depends on installed language support. Other platforms have no spelling provider here. macOS and Linux builds have not been validated.
 - The installer was built locally. Installation, upgrade, uninstall, signed release publishing, live update, and Explorer drag-and-drop still need end-to-end verification. Automated file-drop tests inject egui drop events. No production release was changed.
 

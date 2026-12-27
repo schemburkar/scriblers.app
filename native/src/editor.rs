@@ -12,8 +12,8 @@ use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 
 const HISTORY_LIMIT: usize = 100;
 const UNDO_GROUP: Duration = Duration::from_millis(750);
-const SCROLLBAR: f32 = 10.0;
-const PAD: f32 = 7.0;
+const SCROLLBAR: f32 = 14.0;
+const PAD: f32 = 8.0;
 const SOFT_WRAP_LIMIT: usize = 4096;
 const TAB_WIDTH: usize = 4;
 const INLINE_LAYOUT_LIMIT: usize = 128 * 1024;
@@ -47,6 +47,7 @@ pub struct Editor {
     pub cursor: usize,
     pub word_wrap: bool,
     pub spell: bool,
+    accessible_rows: Vec<(egui::accesskit::NodeId, Range<usize>)>,
     x: f64,
     y: f64,
     longest_line: Option<usize>,
@@ -62,6 +63,7 @@ pub struct Editor {
     selecting: bool,
     scroll_grab: Option<(bool, f32)>,
     preedit: String,
+    blink_start: Instant,
     crlf: bool,
 }
 
@@ -360,6 +362,7 @@ impl Editor {
             cursor: 0,
             word_wrap: false,
             spell: true,
+            accessible_rows: vec![],
             x: 0.0,
             y: 0.0,
             correction: None,
@@ -376,11 +379,13 @@ impl Editor {
             selecting: false,
             scroll_grab: None,
             preedit: String::new(),
+            blink_start: Instant::now(),
             crlf,
         }
     }
 
     pub fn mark_modified(&mut self) {
+        self.blink_start = Instant::now();
         self.revision = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -389,6 +394,7 @@ impl Editor {
     }
     pub fn request_focus(&mut self) {
         self.end_typing_group();
+        self.blink_start = Instant::now();
         self.focus = true;
     }
 
@@ -608,6 +614,7 @@ impl Editor {
     }
 
     fn move_cursor(&mut self, cursor: usize, extend: bool) {
+        self.blink_start = Instant::now();
         self.cursor = cursor;
         if !extend {
             self.anchor = cursor;
@@ -988,14 +995,16 @@ impl Editor {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, font_size: f32, interactive: bool) {
+    pub fn show(&mut self, ui: &mut egui::Ui, font_size: f32, interactive: bool, name: &str) {
         let available = ui.available_size().max(egui::vec2(1.0, 1.0));
         let (_, outer) = ui.allocate_space(available);
         let font = FontId::monospace(font_size.max(1.0));
         let (cell, row_height) = ui.fonts(|fonts| {
             (
                 fonts.glyph_width(&font, 'M').max(1.0),
-                (fonts.row_height(&font) + 2.0).ceil(),
+                (fonts.row_height(&font) + 2.0)
+                    .max(font_size * 1.40)
+                    .round(),
             )
         });
         let mut viewport = Rect::from_min_max(outer.min + egui::vec2(PAD, PAD), outer.max);
@@ -1081,7 +1090,7 @@ impl Editor {
                     }
                 }
             }
-            response.context_menu(|ui| {
+            crate::menus::context_menu(ui, &response, crate::menus::EDIT_WIDTH, |ui| {
                 let mut chosen = None;
                 if let Some(c) = &mut self.correction
                     && c.revision == self.revision
@@ -1104,21 +1113,66 @@ impl Editor {
                     self.request_focus();
                     ui.close();
                 }
-                for (label, command) in [
-                    ("Undo", "undo"),
-                    ("Redo", "redo"),
-                    ("Cut", "cut"),
-                    ("Copy", "copy"),
-                    ("Paste", "paste"),
-                    ("Select All", "select_all"),
+                for (label, command, glyph, shortcut, enabled) in [
+                    ("Undo", "undo", "undo", "Ctrl+Z", !self.undo.is_empty()),
+                    ("Redo", "redo", "redo", "Ctrl+Y", !self.redo.is_empty()),
+                    ("Cut", "cut", "cut", "Ctrl+X", !self.selection().is_empty()),
+                    (
+                        "Copy",
+                        "copy",
+                        "copy",
+                        "Ctrl+C",
+                        !self.selection().is_empty(),
+                    ),
+                    ("Paste", "paste", "paste", "Ctrl+V", true),
+                    (
+                        "Select All",
+                        "select_all",
+                        "select-all",
+                        "Ctrl+A",
+                        self.text.len_chars() > 0,
+                    ),
                 ] {
-                    if ui.button(label).clicked() {
+                    if matches!(command, "cut" | "select_all") {
+                        crate::menus::separator(ui);
+                    }
+                    if crate::menus::item(ui, glyph, label, shortcut, enabled) {
                         self.command(command);
                         self.request_focus();
-                        ui.close();
                     }
                 }
             });
+        }
+        use egui::accesskit::{Action, ActionData, Role};
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_role(Role::MultilineTextInput);
+            node.set_label(format!("Editor, {name}"));
+            node.set_description("F6 moves focus to the file list. Tab inserts a tab character.");
+            node.add_action(Action::SetTextSelection);
+        });
+        if interactive
+            && let Some(selection) = ui.input(|i| {
+                i.accesskit_action_requests(response.id, Action::SetTextSelection)
+                    .find_map(|r| match &r.data {
+                        Some(ActionData::SetTextSelection(s)) => Some(*s),
+                        _ => None,
+                    })
+            })
+        {
+            let position = |p: egui::accesskit::TextPosition| {
+                self.accessible_rows
+                    .iter()
+                    .find(|(id, _)| *id == p.node)
+                    .map(|(_, range)| range.start + p.character_index.min(range.len()))
+            };
+            if let (Some(a), Some(b)) = (position(selection.anchor), position(selection.focus))
+                && a.max(b) <= self.text.len_chars()
+            {
+                self.anchor = a;
+                self.cursor = b;
+                self.request_focus();
+                self.reveal_cursor();
+            }
         }
         if self.focus && interactive {
             response.request_focus();
@@ -1184,6 +1238,25 @@ impl Editor {
                 self.x = self.x.clamp(0.0, max_x);
                 self.reveal = false;
             }
+        }
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                outer,
+                2.,
+                Stroke::new(1.5_f32, crate::appearance::focus(ui)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if response.gained_focus()
+            || (response.has_focus()
+                && ui.input(|i| {
+                    i.pointer.primary_down()
+                        || i.events
+                            .iter()
+                            .any(|e| matches!(e, Event::Key { .. } | Event::Text(_)))
+                }))
+        {
+            self.blink_start = Instant::now();
         }
         self.paint(ui, &response, viewport, &font, cell, row_height);
 
@@ -1266,7 +1339,7 @@ impl Editor {
     }
 
     fn paint(
-        &self,
+        &mut self,
         ui: &egui::Ui,
         response: &Response,
         viewport: Rect,
@@ -1289,6 +1362,10 @@ impl Editor {
             |col: usize| viewport.left() + ((col as f64 - self.x) * f64::from(cell)) as f32;
         let screen_y =
             |row: usize| viewport.top() + ((row as f64 - self.y) * f64::from(row_height)) as f32;
+        use egui::accesskit::{self, TextPosition};
+        let ctx = ui.ctx();
+        let accessible = ctx.accesskit_node_builder(response.id, |_| ()).is_some();
+        self.accessible_rows.clear();
         for row in first_row..last_row {
             let (line, start, end) = self.row_span(row);
             let top = screen_y(row);
@@ -1322,6 +1399,63 @@ impl Editor {
                 + cells
                     .offset(last_col.saturating_add(TAB_WIDTH))
                     .min(row_len);
+            if accessible {
+                // Bound the UI Automation tree to visible text, including the caret on empty rows.
+                let run_id = response.id.with(("text", row));
+                let limit = if to == end
+                    && end == self.text.line_to_char(line) + content_len(self.text.line(line))
+                {
+                    line_end
+                } else {
+                    to
+                };
+                let value = self.text.slice(from..limit).to_string();
+                let origin = screen_x(cells.column(from - start));
+                let lengths: Vec<_> = value.chars().map(|ch| ch.len_utf8() as u8).collect();
+                let mut words: Vec<u8> = Vec::new();
+                let mut previous = None;
+                for ch in value.chars() {
+                    let class = char_class(ch);
+                    if previous != Some(class) || words.last() == Some(&u8::MAX) {
+                        words.push(0);
+                    }
+                    if let Some(last) = words.last_mut() {
+                        *last += 1;
+                    }
+                    previous = Some(class);
+                }
+                let positions: Vec<_> = (from..limit)
+                    .map(|i| screen_x(cells.column(i - start)) - origin)
+                    .collect();
+                let widths: Vec<_> = (from..limit)
+                    .map(|i| {
+                        if i >= end {
+                            0.
+                        } else {
+                            (cells.column(i - start + 1) - cells.column(i - start)) as f32 * cell
+                        }
+                    })
+                    .collect();
+                ctx.with_accessibility_parent(response.id, || {
+                    ctx.accesskit_node_builder(run_id, |n| {
+                        n.set_role(accesskit::Role::TextRun);
+                        n.set_value(value);
+                        n.set_text_direction(accesskit::TextDirection::LeftToRight);
+                        n.set_character_lengths(lengths);
+                        n.set_word_lengths(words);
+                        n.set_character_positions(positions);
+                        n.set_character_widths(widths);
+                        n.set_bounds(accesskit::Rect {
+                            x0: origin as f64,
+                            y0: top as f64,
+                            x1: screen_x(cells.column(to - start)).max(origin + 1.) as f64,
+                            y1: (top + row_height) as f64,
+                        });
+                    });
+                });
+                self.accessible_rows
+                    .push((run_id.value().into(), from..limit));
+            }
             if from < to {
                 let text = self.text.slice(from..to).to_string();
                 let display = cells.render(&text, from - start);
@@ -1361,6 +1495,26 @@ impl Editor {
                 }
             }
         }
+        if accessible && !self.accessible_rows.is_empty() {
+            let position = |index: usize| {
+                let (node, range) = self
+                    .accessible_rows
+                    .iter()
+                    .rev()
+                    .find(|(_, r)| r.start <= index)
+                    .unwrap_or(&self.accessible_rows[0]);
+                TextPosition {
+                    node: *node,
+                    character_index: index.saturating_sub(range.start).min(range.len()),
+                }
+            };
+            ctx.accesskit_node_builder(response.id, |n| {
+                n.set_text_selection(accesskit::TextSelection {
+                    anchor: position(self.anchor),
+                    focus: position(self.cursor),
+                })
+            });
+        }
         if response.has_focus() {
             let x = screen_x(caret.1);
             let y = screen_y(caret.0);
@@ -1372,7 +1526,14 @@ impl Editor {
                 });
             });
             if viewport.intersects(caret_rect) {
-                painter.rect_filled(caret_rect, 0.0, text_color);
+                if self.selection().is_empty() {
+                    let phase = self.blink_start.elapsed().as_millis() as u64 % 1060;
+                    if phase < 530 || !self.preedit.is_empty() {
+                        painter.rect_filled(caret_rect, 0., text_color);
+                    }
+                    ui.ctx()
+                        .request_repaint_after(Duration::from_millis(530 - phase % 530));
+                }
                 if !self.preedit.is_empty() {
                     let bounds = painter.text(
                         caret_rect.min,
@@ -1469,9 +1630,11 @@ impl Editor {
         let thumb_color = if response.hovered() || response.dragged() {
             widgets.hovered.fg_stroke.color
         } else {
-            widgets.inactive.bg_fill
+            ui.visuals().weak_text_color()
         };
-        ui.painter().rect_filled(thumb, 3.0, thumb_color);
+        ui.painter()
+            .rect_filled(track, 4., ui.visuals().widgets.inactive.bg_fill);
+        ui.painter().rect_filled(thumb.shrink(1.), 5.0, thumb_color);
     }
 }
 

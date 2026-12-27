@@ -4,11 +4,13 @@ use eframe::egui::{self, Color32, Pos2, Rect, Response, Sense, Stroke, Ui, pos2,
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::appearance;
+
 pub struct TabInfo {
     pub id: u64,
     pub name: String,
     pub path: Option<String>,
-    pub dirty: bool,
+    pub state: &'static str,
 }
 
 pub enum Action {
@@ -124,6 +126,7 @@ struct DropRow {
 pub struct Sidebar {
     entries: Vec<Entry>,
     drag: Option<Row>,
+    focus: Option<Row>,
     dialog: Option<GroupDialog>,
     pub show_drag_handles: bool,
     pub collapsed: bool,
@@ -162,6 +165,7 @@ impl Sidebar {
         Self {
             entries,
             drag: None,
+            focus: None,
             dialog: None,
             show_drag_handles: true,
             collapsed: false,
@@ -403,62 +407,151 @@ impl Sidebar {
     }
 
     pub fn show_dialog(&mut self, ctx: &egui::Context) {
-        let Some(dialog) = &mut self.dialog else {
+        use crate::dialogs;
+
+        let Some(mut dialog) = self.dialog.take() else {
             return;
         };
-        let editing = matches!(dialog.edit, GroupEdit::Existing(_));
-        let modal = egui::Modal::new(egui::Id::new("sidebar group dialog")).show(ctx, |ui| {
-            ui.set_width(300.0);
-            ui.heading(if editing { "Edit Group" } else { "New Group" });
-            ui.add_space(10.0);
-            let name = ui.add_sized(
-                [ui.available_width(), 28.0],
-                egui::TextEdit::singleline(&mut dialog.name).hint_text("Group name"),
-            );
-            if dialog.focus {
-                name.request_focus();
-                dialog.focus = false;
-            }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label("Color");
-                for color in GroupColor::ALL {
-                    let text = egui::RichText::new("●").size(17.0).color(color.paint());
-                    let button = ui
-                        .add(egui::Button::new(text).selected(dialog.color == color))
-                        .on_hover_text(format!("{color:?}"));
-                    if button.clicked() {
-                        dialog.color = color;
-                    }
-                }
-            });
-            ui.add_space(10.0);
-            let can_submit = !dialog.name.trim().is_empty();
+        let original = match &dialog.edit {
+            GroupEdit::Existing(id) => self.groups().find(|group| group.id == *id),
+            GroupEdit::New(_) => None,
+        };
+        let modal = dialogs::modal(ctx, "sidebar group dialog").show(ctx, |ui| {
+            dialogs::width(ui, 430.);
+            let editing = original.is_some();
+            let close = dialogs::header(ui, if editing { "Edit Group" } else { "New Group" });
+            let name = ui
+                .horizontal(|ui| {
+                    let width = ui.available_width() - 58. - ui.spacing().item_spacing.x;
+                    let name = dialogs::text_field(
+                        ui,
+                        &mut dialog.name,
+                        "Group name",
+                        "Group name",
+                        width,
+                        &mut dialog.focus,
+                        false,
+                    );
+                    group_color_control(ui, &mut dialog.color);
+                    name
+                })
+                .inner;
+            ui.add_space(14.);
+            let trimmed = dialog.name.trim();
+            let can_submit = !trimmed.is_empty()
+                && original
+                    .is_none_or(|group| group.name != trimmed || group.color != dialog.color);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let submit = ui
-                    .add_enabled(
-                        can_submit,
-                        egui::Button::new(if editing { "Save" } else { "Create" }),
-                    )
-                    .clicked()
-                    || (can_submit
-                        && name.lost_focus()
-                        && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                let cancel = ui.button("Cancel").clicked();
+                let submit = dialogs::primary(
+                    ui,
+                    if editing { "Save" } else { "Create" },
+                    can_submit,
+                    false,
+                ) || (can_submit && dialogs::submitted(ui, &name));
+                let cancel = dialogs::outline(ui, "Cancel") || close;
                 (submit, cancel)
             })
             .inner
         });
         let (submit, cancel) = modal.inner;
         if submit {
-            if let Some(dialog) = self.dialog.take() {
-                self.commit_group(dialog);
-            }
-        } else if cancel || modal.should_close() {
-            self.dialog = None;
+            self.commit_group(dialog);
+        } else if !cancel && !modal.should_close() {
+            self.dialog = Some(dialog);
         }
     }
 
+    fn row_id(row: &Row) -> egui::Id {
+        match row {
+            Row::Tab(id) => egui::Id::new(("file tab", id)),
+            Row::Group(id) => egui::Id::new(("file group", id)),
+        }
+    }
+    pub fn has_focus(&self, ctx: &egui::Context) -> bool {
+        let Some(id) = ctx.memory(|m| m.focused()) else {
+            return false;
+        };
+        self.entries.iter().any(|entry| match entry {
+            Entry::Tab(t) => Self::row_id(&Row::Tab(*t)) == id,
+            Entry::Group(g) => {
+                Self::row_id(&Row::Group(g.id.clone())) == id
+                    || g.tabs.iter().any(|t| Self::row_id(&Row::Tab(*t)) == id)
+            }
+        })
+    }
+    pub fn focus_active(&mut self, id: u64) {
+        let row = self
+            .groups()
+            .find(|g| g.collapsed && g.tabs.contains(&id))
+            .map_or(Row::Tab(id), |g| Row::Group(g.id.clone()));
+        self.focus = Some(row);
+    }
+    fn keyboard(&mut self, ui: &Ui, rows: &[DropRow]) {
+        let focused = ui.memory(|m| m.focused());
+        if let Some(i) = rows
+            .iter()
+            .position(|r| Some(Self::row_id(&r.key)) == focused)
+        {
+            ui.memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    Self::row_id(&rows[i].key),
+                    egui::EventFilter {
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        ..Default::default()
+                    },
+                )
+            });
+            let alt = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, key));
+            let up = alt(egui::Key::ArrowUp);
+            if up || alt(egui::Key::ArrowDown) {
+                let source = &rows[i].key;
+                let allowed = |row: &&DropRow| !matches!(source, Row::Group(_)) || !row.nested;
+                let target = if up {
+                    rows[..i].iter().rev().find(allowed)
+                } else {
+                    rows[i + 1..].iter().find(allowed)
+                };
+                if let Some(target) = target {
+                    self.move_row(
+                        source,
+                        &target.key,
+                        if up {
+                            Position::Before
+                        } else {
+                            Position::After
+                        },
+                    );
+                    self.focus = Some(source.clone());
+                }
+                return;
+            }
+            let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+            if key(egui::Key::ArrowDown) {
+                self.focus = Some(rows[(i + 1) % rows.len()].key.clone())
+            }
+            if key(egui::Key::ArrowUp) {
+                self.focus = Some(rows[(i + rows.len() - 1) % rows.len()].key.clone())
+            }
+            if let Row::Group(id) = &rows[i].key
+                && let Some(g) = self.group_mut(id)
+            {
+                if key(egui::Key::ArrowLeft) {
+                    g.collapsed = true
+                }
+                if key(egui::Key::ArrowRight) {
+                    g.collapsed = false
+                }
+            }
+        }
+        if let Some(target) = self.focus.take()
+            && let Some(row) = rows.iter().find(|r| r.key == target)
+        {
+            ui.memory_mut(|m| m.request_focus(Self::row_id(&target)));
+            ui.scroll_to_rect(row.rect, None);
+            ui.ctx().request_repaint();
+        }
+    }
     pub fn show(&mut self, ui: &mut Ui, tabs: &[TabInfo], selected: u64) -> Option<Action> {
         self.sync(tabs);
         if !self.show_drag_handles || self.collapsed {
@@ -466,10 +559,14 @@ impl Sidebar {
         }
         let mut action = None;
         let toggle_collapse = if self.collapsed {
-            icon_button(ui, Icon::Expand, "Expand Sidebar").clicked()
+            sidebar_button(ui, Icon::Expand, "Expand Sidebar", ui.available_width()).clicked()
         } else {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Files").strong().size(12.0));
+                ui.label(
+                    egui::RichText::new("Files")
+                        .size(12.0)
+                        .color(appearance::ink(ui)),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let toggle = icon_button(ui, Icon::Collapse, "Collapse Sidebar").clicked();
                     if icon_button(ui, Icon::FolderPlus, "New Group").clicked() {
@@ -481,70 +578,53 @@ impl Sidebar {
             })
             .inner
         };
-        ui.add_space(5.0);
+        ui.add_space(2.0);
 
         let tabs: HashMap<_, _> = tabs.iter().map(|tab| (tab.id, tab)).collect();
         let entries = self.entries.clone();
-        let controls_height = if self.collapsed { 88.0 } else { 57.0 };
-        egui::ScrollArea::vertical()
-            .id_salt("file sidebar")
-            .auto_shrink([false, true])
-            .max_height((ui.available_height() - controls_height).max(0.0))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                let mut rows = Vec::new();
-                for entry in &entries {
-                    match entry {
-                        Entry::Tab(id) => {
-                            if let Some(tab) = tabs.get(id) {
-                                rows.push(self.tab_row(ui, tab, None, selected, &mut action));
+        let controls_height = if self.collapsed { 100.0 } else { 72.0 };
+        ui.scope(|ui| {
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
+            egui::ScrollArea::vertical()
+                .id_salt("file sidebar")
+                .auto_shrink([false, true])
+                .max_height((ui.available_height() - controls_height).max(0.0))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let mut rows = Vec::new();
+                    for entry in &entries {
+                        match entry {
+                            Entry::Tab(id) => {
+                                if let Some(tab) = tabs.get(id) {
+                                    rows.push(self.tab_row(ui, tab, None, selected, &mut action));
+                                }
                             }
-                        }
-                        Entry::Group(group) => {
-                            rows.push(self.group_row(ui, group, selected, &mut action));
-                            if !group.collapsed {
-                                for id in &group.tabs {
-                                    if let Some(tab) = tabs.get(id) {
-                                        rows.push(self.tab_row(
-                                            ui,
-                                            tab,
-                                            Some(group),
-                                            selected,
-                                            &mut action,
-                                        ));
+                            Entry::Group(group) => {
+                                rows.push(self.group_row(ui, group, selected, &mut action));
+                                if !group.collapsed {
+                                    for id in &group.tabs {
+                                        if let Some(tab) = tabs.get(id) {
+                                            rows.push(self.tab_row(
+                                                ui,
+                                                tab,
+                                                Some(group),
+                                                selected,
+                                                &mut action,
+                                            ));
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                self.finish_drag(ui, &rows);
-            });
+                    self.keyboard(ui, &rows);
+                    self.finish_drag(ui, &rows);
+                });
+        });
 
         ui.add_space(9.0);
-        if self.collapsed {
-            if icon_button(ui, Icon::Plus, "New Tab").clicked() {
-                action = Some(Action::New);
-            }
-            if icon_button(ui, Icon::Open, "Open File").clicked() {
-                action = Some(Action::Open);
-            }
-        } else {
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-                if ui
-                    .add_sized([width, 26.0], egui::Button::new("New Tab"))
-                    .clicked()
-                {
-                    action = Some(Action::New);
-                }
-                if ui
-                    .add_sized([width, 26.0], egui::Button::new("Open File"))
-                    .clicked()
-                {
-                    action = Some(Action::Open);
-                }
-            });
+        if let Some(button_action) = file_buttons(ui, self.collapsed) {
+            action = Some(button_action);
         }
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -578,29 +658,35 @@ impl Sidebar {
         let has_grip = self.show_drag_handles && !self.collapsed;
         let grip_width = if has_grip { 16.0 } else { 0.0 };
         let grip_rect = Rect::from_min_max(rect.min, pos2(rect.left() + grip_width, rect.bottom()));
-        let close_rect = Rect::from_min_max(pos2(rect.right() - 23.0, rect.top()), rect.max);
-        let main_rect = Rect::from_min_max(
-            pos2(grip_rect.right(), rect.top()),
-            if self.collapsed {
-                rect.max
-            } else {
-                pos2(close_rect.left(), rect.bottom())
-            },
-        );
-        let id = ui.make_persistent_id(("file tab", tab.id));
+        let close_rect =
+            Rect::from_center_size(pos2(rect.right() - 11.0, rect.center().y), vec2(16.0, 18.0));
+        let main_rect = Rect::from_min_max(pos2(grip_rect.right(), rect.top()), rect.max);
+        let id = Self::row_id(&key);
         let response = ui.interact(main_rect, id, Sense::click());
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, &tab.name)
+            egui::WidgetInfo::selected(
+                egui::WidgetType::SelectableLabel,
+                true,
+                active,
+                format!("{}, {}", tab.name, tab.state),
+            )
         });
-        let close =
-            (!self.collapsed).then(|| ui.interact(close_rect, id.with("close"), Sense::click()));
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_role(egui::accesskit::Role::Tab);
+            node.set_selected(active);
+        });
         let hover = ui.rect_contains_pointer(rect);
-        row_background(ui, rect, active, hover, response.has_focus());
-        let foreground = ui.visuals().text_color();
+        let focused = response.has_focus();
+        let close_id = id.with("close");
+        let show_close =
+            !self.collapsed && (hover || focused || ui.memory(|memory| memory.has_focus(close_id)));
+        let close = show_close.then(|| ui.interact(close_rect, close_id, Sense::click()));
+        row_background(ui, rect, active, hover, focused);
+        let foreground = appearance::ink(ui);
         let center = if self.collapsed {
             rect.center()
         } else {
-            pos2(main_rect.left() + 11.0, rect.center().y)
+            pos2(main_rect.left() + 12.0, rect.center().y)
         };
         let color = group.map(|group| group.color.paint());
         let extension = tab.name.rsplit_once('.').map(|(_, ext)| ext);
@@ -620,7 +706,7 @@ impl Sidebar {
             row_label(
                 ui,
                 &tab.name,
-                center.x + 12.0,
+                center.x + 13.0,
                 rect.center().y,
                 close_rect.left() - 3.0,
             );
@@ -628,58 +714,87 @@ impl Sidebar {
         if has_grip {
             self.drag_handle(ui, key.clone(), grip_rect, id.with("drag"), hover);
         }
-        if hover || close.as_ref().is_some_and(Response::has_focus) {
-            if let Some(close) = close {
-                close.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::WidgetType::Button,
-                        true,
-                        format!("Close {}", tab.name),
-                    )
-                });
-                close.context_menu(|ui| self.tab_menu(ui, tab, group, action));
-                let color = if close.hovered() {
-                    ui.visuals().error_fg_color
-                } else {
-                    ui.visuals().weak_text_color()
-                };
-                paint_icon(ui, Icon::Close, close_rect.center(), color, false);
-                if close.on_hover_text(format!("Close {}", tab.name)).clicked() {
-                    *action = Some(Action::Close(tab.id));
-                }
+        if let Some(close) = close {
+            close.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Button,
+                    true,
+                    format!("Close {}", tab.name),
+                )
+            });
+            if close.has_focus() {
+                ui.painter().rect_stroke(
+                    close_rect,
+                    4.,
+                    Stroke::new(1.5_f32, highlight_color(ui)),
+                    egui::StrokeKind::Inside,
+                );
             }
-        } else if tab.dirty || tab.path.is_none() {
+            crate::menus::context_menu(ui, &close, crate::menus::CONTEXT_WIDTH, |ui| {
+                self.tab_menu(ui, tab, group, active, action);
+            });
+            let color = if close.hovered() {
+                ui.visuals().error_fg_color
+            } else {
+                appearance::muted(ui)
+            };
+            paint_icon(ui, Icon::Close, close_rect.center(), color, false);
+            if close.on_hover_text(format!("Close {}", tab.name)).clicked() {
+                *action = Some(Action::Close(tab.id));
+            }
+        } else if matches!(tab.state, "New" | "Edited" | "Unavailable") {
             let indicator = if self.collapsed {
                 pos2(rect.right() - 5.0, rect.top() + 5.0)
             } else {
                 close_rect.center()
             };
-            let color = if tab.dirty {
-                Color32::from_rgb(232, 164, 61)
-            } else {
-                Color32::from_rgb(125, 181, 85)
-            };
-            ui.painter().circle_filled(indicator, 2.6, color);
+            ui.painter()
+                .circle_filled(indicator, 3.3, appearance::state_color(ui, tab.state));
         }
         if response.clicked() {
+            if response.has_focus() {
+                ui.input_mut(|input| {
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::Space);
+                });
+            }
             *action = Some(Action::Select(tab.id));
         }
         if response.middle_clicked() {
             *action = Some(Action::Close(tab.id));
         }
-        response.context_menu(|ui| self.tab_menu(ui, tab, group, action));
-        let status = if tab.dirty {
-            "Edited"
-        } else if tab.path.is_some() {
-            "Saved"
-        } else {
-            "New"
-        };
-        let tooltip = tab.path.as_ref().map_or_else(
-            || format!("{}\n{status}", tab.name),
-            |path| format!("{}\n{path}\n{status}", tab.name),
-        );
-        response.on_hover_text(tooltip);
+        crate::menus::context_menu(ui, &response, crate::menus::CONTEXT_WIDTH, |ui| {
+            self.tab_menu(ui, tab, group, active, action);
+        });
+        row_tooltip(ui, &response, rect, |ui| {
+            ui.label(
+                egui::RichText::new(&tab.name)
+                    .monospace()
+                    .size(12.0)
+                    .color(appearance::ink(ui)),
+            );
+            if let Some(path) = &tab.path {
+                ui.label(
+                    egui::RichText::new(path)
+                        .monospace()
+                        .size(12.0)
+                        .color(appearance::muted(ui)),
+                );
+            }
+            ui.horizontal(|ui| {
+                let (dot, _) = ui.allocate_exact_size(vec2(8.0, 12.0), Sense::hover());
+                ui.painter().circle_filled(
+                    dot.center(),
+                    3.2,
+                    appearance::state_color(ui, tab.state),
+                );
+                ui.label(
+                    egui::RichText::new(tab.state)
+                        .size(12.0)
+                        .color(appearance::ink(ui)),
+                );
+            });
+        });
         DropRow {
             key,
             rect,
@@ -692,21 +807,29 @@ impl Sidebar {
         ui: &mut Ui,
         tab: &TabInfo,
         group: Option<&Group>,
+        active: bool,
         action: &mut Option<Action>,
     ) {
-        ui.strong(&tab.name);
+        use crate::menus::{folder_item, heading, item, separator, submenu};
+
+        heading(ui, &tab.name);
         let has_path = tab.path.is_some();
-        for (name, item) in [
-            ("Save", Action::Save(tab.id)),
-            ("Save As…", Action::SaveAs(tab.id)),
+        for (icon, name, key, command) in [
+            ("save", "Save", "Ctrl + S", Action::Save(tab.id)),
+            (
+                "save-as",
+                "Save As…",
+                "Ctrl + Shift + S",
+                Action::SaveAs(tab.id),
+            ),
         ] {
-            if menu_item(ui, name, true) {
-                *action = Some(item);
+            if item(ui, icon, name, key, true) {
+                *action = Some(command);
             }
         }
-        ui.separator();
-        ui.menu_button("Move to Group", |ui| {
-            if menu_item(ui, "New Group…", true) {
+        separator(ui);
+        submenu(ui, "folder", "Move to Group", |ui| {
+            if item(ui, "folder-plus", "New Group…", "", true) {
                 self.new_group(Some(tab.id));
             }
             let destinations: Vec<_> = self
@@ -715,16 +838,13 @@ impl Sidebar {
                 .map(|group| (group.id.clone(), group.name.clone(), group.color))
                 .collect();
             for (id, name, color) in destinations {
-                let label =
-                    egui::RichText::new(format!("●  {name}")).color(menu_group_color(ui, color));
-                if ui.button(label).clicked() {
+                if folder_item(ui, &name, menu_group_color(ui, color)) {
                     self.move_row(&Row::Tab(tab.id), &Row::Group(id), Position::Inside);
-                    ui.close();
                 }
             }
         });
         if let Some(group) = group
-            && menu_item(ui, "Remove from Group", true)
+            && item(ui, "folder-minus", "Remove from Group", "", true)
         {
             self.move_row(
                 &Row::Tab(tab.id),
@@ -732,9 +852,10 @@ impl Sidebar {
                 Position::After,
             );
         }
-        ui.separator();
-        for (name, enabled, item) in [
+        separator(ui);
+        for (icon, name, enabled, command) in [
             (
+                "rename",
                 if has_path {
                     "Rename File…"
                 } else {
@@ -743,24 +864,30 @@ impl Sidebar {
                 true,
                 Action::Rename(tab.id),
             ),
-            ("Reload", has_path, Action::Reload(tab.id)),
-            ("Duplicate", true, Action::Duplicate(tab.id)),
+            ("reload", "Reload", has_path, Action::Reload(tab.id)),
+            ("duplicate", "Duplicate", true, Action::Duplicate(tab.id)),
         ] {
-            if menu_item(ui, name, enabled) {
-                *action = Some(item);
+            if item(ui, icon, name, "", enabled) {
+                *action = Some(command);
             }
         }
-        ui.separator();
-        for (name, item) in [
+        separator(ui);
+        for (name, command) in [
             ("Copy Path", Action::CopyPath(tab.id)),
             ("Copy File Name", Action::CopyName(tab.id)),
         ] {
-            if menu_item(ui, name, has_path) {
-                *action = Some(item);
+            if item(ui, "copy", name, "", has_path) {
+                *action = Some(command);
             }
         }
-        ui.separator();
-        if menu_item(ui, "Close", true) {
+        separator(ui);
+        if item(
+            ui,
+            "close",
+            "Close",
+            if active { "Ctrl + W" } else { "" },
+            true,
+        ) {
             *action = Some(Action::Close(tab.id));
         }
     }
@@ -778,7 +905,7 @@ impl Sidebar {
         let grip_width = if has_grip { 16.0 } else { 0.0 };
         let handle = Rect::from_min_max(rect.min, pos2(rect.left() + grip_width, rect.bottom()));
         let main = Rect::from_min_max(pos2(handle.right(), rect.top()), rect.max);
-        let id = ui.make_persistent_id(("file group", &group.id));
+        let id = Self::row_id(&key);
         let response = ui.interact(main, id, Sense::click());
         response.widget_info(|| {
             egui::WidgetInfo::selected(
@@ -787,6 +914,10 @@ impl Sidebar {
                 !group.collapsed,
                 &group.name,
             )
+        });
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_expanded(!group.collapsed);
+            node.set_description(format!("{} files", group.tabs.len()));
         });
         let hover = ui.rect_contains_pointer(rect);
         row_background(
@@ -812,7 +943,7 @@ impl Sidebar {
                     Icon::ChevronDown
                 },
                 right,
-                ui.visuals().weak_text_color(),
+                appearance::muted(ui),
                 false,
             );
             row_label(
@@ -831,24 +962,40 @@ impl Sidebar {
         {
             group.collapsed = !group.collapsed;
         }
-        response.context_menu(|ui| {
-            if menu_item(ui, "New File", true) {
+        use crate::menus::{CONTEXT_WIDTH, context_menu, item, separator};
+        context_menu(ui, &response, CONTEXT_WIDTH, |ui| {
+            if item(ui, "plus", "New File", "", true) {
                 *action = Some(Action::NewInGroup(group.id.clone()));
             }
-            ui.separator();
-            if menu_item(ui, "Edit Group…", true) {
+            separator(ui);
+            if item(ui, "folder-edit", "Edit Group…", "", true) {
                 self.edit_group(group);
             }
-            if menu_item(ui, "Ungroup Tabs", true) {
+            if item(ui, "folder-minus", "Ungroup Tabs", "", true) {
                 self.ungroup(&group.id);
             }
         });
         let count = group.tabs.len();
-        response.on_hover_text(format!(
-            "{}\n{count} {}",
-            group.name,
-            if count == 1 { "tab" } else { "tabs" }
-        ));
+        row_tooltip(ui, &response, rect, |ui| {
+            ui.horizontal(|ui| {
+                let (folder, _) = ui.allocate_exact_size(vec2(15.0, 14.0), Sense::hover());
+                paint_icon(ui, Icon::Folder, folder.center(), group.color.paint(), true);
+                ui.label(
+                    egui::RichText::new(&group.name)
+                        .monospace()
+                        .size(12.0)
+                        .color(appearance::ink(ui)),
+                );
+            });
+            ui.label(
+                egui::RichText::new(format!(
+                    "{count} {}",
+                    if count == 1 { "tab" } else { "tabs" }
+                ))
+                .size(12.0)
+                .color(appearance::muted(ui)),
+            );
+        });
         DropRow {
             key,
             rect,
@@ -858,17 +1005,22 @@ impl Sidebar {
 
     fn drag_handle(&mut self, ui: &Ui, key: Row, rect: Rect, id: egui::Id, row_hovered: bool) {
         let response = ui.interact(rect, id, Sense::drag());
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.set_role(egui::accesskit::Role::GenericContainer)
+        });
         if response.drag_started() {
             self.drag = Some(key.clone());
         }
         let active = self.drag.as_ref() == Some(&key);
         let color = if row_hovered || active {
-            ui.visuals().text_color()
+            appearance::ink(ui)
         } else {
-            ui.visuals().weak_text_color()
+            appearance::muted(ui)
         };
         paint_icon(ui, Icon::Grip, rect.center(), color, false);
-        response.on_hover_cursor(egui::CursorIcon::Grab);
+        response
+            .on_hover_cursor(egui::CursorIcon::Grab)
+            .on_hover_text("Drag to move, or use Alt+Up / Down in the file list");
     }
 
     fn finish_drag(&mut self, ui: &Ui, rows: &[DropRow]) {
@@ -940,21 +1092,222 @@ impl Sidebar {
     }
 }
 
+fn group_color_control(ui: &mut Ui, current: &mut GroupColor) {
+    let trigger = group_swatch_button(ui, *current, false, true);
+    let frame = egui::Frame::popup(ui.style())
+        .fill(crate::appearance::panel(ui))
+        .stroke(Stroke::new(1_f32, crate::appearance::border(ui)))
+        .corner_radius(7)
+        .inner_margin(7);
+    egui::Popup::from_toggle_button_response(&trigger)
+        .align(egui::RectAlign::BOTTOM_END)
+        .gap(5.)
+        .frame(frame)
+        .show(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            ui.horizontal(|ui| {
+                for color in GroupColor::ALL {
+                    if group_swatch_button(ui, color, color == *current, false).clicked() {
+                        *current = color;
+                        ui.close();
+                    }
+                }
+            });
+        });
+}
+
+fn group_swatch_button(ui: &mut Ui, color: GroupColor, selected: bool, trigger: bool) -> Response {
+    use crate::appearance;
+
+    let size = if trigger {
+        vec2(58., 34.)
+    } else {
+        vec2(28., 28.)
+    };
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if response.hovered() || response.has_focus() {
+        ui.painter()
+            .rect_filled(rect, 5., ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let border = if response.has_focus() || selected {
+        Some(appearance::focus(ui))
+    } else {
+        trigger.then(|| appearance::border(ui))
+    };
+    if let Some(border) = border {
+        ui.painter().rect_stroke(
+            rect,
+            5.,
+            Stroke::new(1_f32, border),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let center = rect.center();
+    let swatch = Rect::from_center_size(
+        if trigger {
+            center - vec2(10., 0.)
+        } else {
+            center
+        },
+        vec2(16., 16.),
+    );
+    ui.painter().rect_filled(swatch, 3., color.paint());
+    ui.painter().rect_stroke(
+        swatch,
+        3.,
+        Stroke::new(1_f32, Color32::from_black_alpha(38)),
+        egui::StrokeKind::Inside,
+    );
+    if trigger {
+        appearance::icon(
+            ui,
+            center + vec2(11., 0.),
+            "chevron-down",
+            appearance::muted(ui),
+        );
+    }
+    let label = if trigger {
+        format!("Group color: {color:?}")
+    } else {
+        format!("{color:?}")
+    };
+    response.widget_info(|| {
+        if trigger {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label)
+        } else {
+            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &label)
+        }
+    });
+    response.on_hover_text(label)
+}
+
+fn row_tooltip(ui: &Ui, response: &Response, rect: Rect, content: impl FnOnce(&mut Ui)) {
+    let mut tooltip = egui::Tooltip::for_enabled(response);
+    let viewport_width = ui.ctx().screen_rect().right() - rect.right() - 24.0;
+    tooltip.popup = tooltip
+        .popup
+        .anchor(rect)
+        .align(egui::emath::RectAlign::RIGHT)
+        .align_alternatives(&[
+            egui::emath::RectAlign::RIGHT_START,
+            egui::emath::RectAlign::RIGHT_END,
+        ])
+        .gap(10.0)
+        .width(viewport_width.clamp(100.0, 360.0))
+        .frame(
+            egui::Frame::new()
+                .fill(appearance::surface(ui))
+                .stroke(Stroke::new(1.0_f32, appearance::border(ui)))
+                .inner_margin(10)
+                .corner_radius(7.0)
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 3],
+                    blur: 12,
+                    spread: 0,
+                    color: Color32::from_black_alpha(65),
+                }),
+        );
+    tooltip.show(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        ui.set_max_width(viewport_width.clamp(100.0, 360.0));
+        content(ui);
+    });
+}
+
+fn file_buttons(ui: &mut Ui, collapsed: bool) -> Option<Action> {
+    let (_, rect) = ui.allocate_space(vec2(
+        ui.available_width(),
+        if collapsed { 56.0 } else { 28.0 },
+    ));
+    let (first, second) = if collapsed {
+        (
+            Rect::from_min_max(rect.min, pos2(rect.right(), rect.center().y)),
+            Rect::from_min_max(pos2(rect.left(), rect.center().y), rect.max),
+        )
+    } else {
+        (
+            Rect::from_min_max(rect.min, pos2(rect.center().x, rect.bottom())),
+            Rect::from_min_max(pos2(rect.center().x, rect.top()), rect.max),
+        )
+    };
+    let stroke = Stroke::new(1.0_f32, appearance::border(ui));
+    ui.painter().rect(
+        rect,
+        6.0,
+        appearance::surface(ui),
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+
+    let mut action = None;
+    for (segment, icon, label, activate) in [
+        (first, Icon::Plus, "New Tab", Action::New),
+        (second, Icon::File, "Open File", Action::Open),
+    ] {
+        let response = ui.interact(segment, ui.id().with(label), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        if response.hovered() || response.is_pointer_button_down_on() {
+            ui.painter().with_clip_rect(segment).rect_filled(
+                rect.shrink(1.0),
+                5.0,
+                ui.visuals().widgets.hovered.weak_bg_fill,
+            );
+        }
+        let foreground = appearance::ink(ui);
+        let center = segment.center();
+        if collapsed {
+            paint_icon(ui, icon, center, foreground, false);
+        } else {
+            let galley = ui.painter().layout_no_wrap(
+                label.to_owned(),
+                egui::FontId::proportional(12.0),
+                foreground,
+            );
+            let left = center.x - (galley.size().x + 18.0) / 2.0;
+            paint_icon(ui, icon, pos2(left + 6.0, center.y), foreground, false);
+            let top = center.y - galley.size().y / 2.0;
+            ui.painter()
+                .galley(pos2(left + 18.0, top), galley, foreground);
+        }
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                segment.shrink(2.0),
+                3.0,
+                Stroke::new(1.5_f32, highlight_color(ui)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if response.on_hover_text(label).clicked() {
+            action = Some(activate);
+        }
+    }
+    if collapsed {
+        ui.painter().hline(rect.x_range(), rect.center().y, stroke);
+    } else {
+        ui.painter().vline(rect.center().x, rect.y_range(), stroke);
+    }
+    action
+}
+
 fn row_rect(ui: &mut Ui, nested: bool) -> Rect {
-    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 29.0));
-    let indent = if nested { 13.0 } else { 0.0 };
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 34.0));
+    let indent = if nested { 6.0 } else { 0.0 };
     Rect::from_min_max(rect.min + vec2(indent, 0.0), rect.max)
 }
 
 fn highlight_color(ui: &Ui) -> Color32 {
-    ui.visuals().selection.stroke.color
+    appearance::focus(ui)
 }
 
 fn row_background(ui: &Ui, rect: Rect, selected: bool, hover: bool, focused: bool) {
     if selected {
-        let visuals = ui.visuals();
-        let fill = visuals.selection.bg_fill;
-        ui.painter().rect_filled(rect, 5.0, fill);
+        ui.painter().rect(
+            rect,
+            5.0,
+            ui.visuals().widgets.active.weak_bg_fill,
+            Stroke::new(1.0_f32, appearance::border(ui)),
+            egui::StrokeKind::Inside,
+        );
     } else if hover {
         ui.painter()
             .rect_filled(rect, 5.0, ui.visuals().widgets.hovered.weak_bg_fill);
@@ -963,7 +1316,7 @@ fn row_background(ui: &Ui, rect: Rect, selected: bool, hover: bool, focused: boo
         ui.painter().rect_stroke(
             rect,
             5.0,
-            Stroke::new(1.0_f32, highlight_color(ui)),
+            Stroke::new(1.5_f32, highlight_color(ui)),
             egui::StrokeKind::Inside,
         );
     }
@@ -973,7 +1326,7 @@ fn row_label(ui: &Ui, label: &str, x: f32, y: f32, max_x: f32) {
     let mut job = egui::text::LayoutJob::simple(
         label.to_owned(),
         egui::FontId::proportional(12.0),
-        ui.visuals().text_color(),
+        appearance::ink(ui),
         (max_x - x).max(0.0),
     );
     job.wrap.max_rows = 1;
@@ -982,17 +1335,8 @@ fn row_label(ui: &Ui, label: &str, x: f32, y: f32, max_x: f32) {
     ui.painter().galley(
         pos2(x, y - galley.size().y / 2.0),
         galley,
-        ui.visuals().text_color(),
+        appearance::ink(ui),
     );
-}
-
-fn menu_item(ui: &mut Ui, label: &str, enabled: bool) -> bool {
-    if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
-        ui.close();
-        true
-    } else {
-        false
-    }
 }
 
 fn menu_group_color(ui: &Ui, color: GroupColor) -> Color32 {
@@ -1018,31 +1362,61 @@ enum Icon {
     Expand,
     Grip,
     Plus,
-    Open,
     Sun,
     Moon,
 }
 
 fn icon_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(27.0, 24.0), Sense::click());
+    let width = if matches!(icon, Icon::Collapse) {
+        32.0
+    } else {
+        24.0
+    };
+    sidebar_button(ui, icon, label, width)
+}
+
+fn sidebar_button(ui: &mut Ui, icon: Icon, label: &str, width: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     let visuals = ui.style().interact(&response);
-    ui.painter().rect(
-        rect,
-        5.0,
-        visuals.weak_bg_fill,
-        visuals.bg_stroke,
-        egui::StrokeKind::Inside,
-    );
-    paint_icon(ui, icon, rect.center(), visuals.fg_stroke.color, false);
+    let fill = if response.hovered() || response.is_pointer_button_down_on() {
+        visuals.weak_bg_fill
+    } else {
+        appearance::surface(ui)
+    };
+    let stroke = if response.has_focus() {
+        Stroke::new(1.5_f32, highlight_color(ui))
+    } else {
+        Stroke::new(1.0_f32, appearance::border(ui))
+    };
+    ui.painter()
+        .rect(rect, 5.0, fill, stroke, egui::StrokeKind::Inside);
+    paint_icon(ui, icon, rect.center(), appearance::ink(ui), false);
     response.on_hover_text(label)
 }
 
 fn paint_icon(ui: &Ui, icon: Icon, center: Pos2, color: Color32, filled: bool) {
+    let shared = match icon {
+        Icon::Close => Some("x"),
+        Icon::File if !filled => Some("file"),
+        Icon::FolderPlus => Some("folder-plus"),
+        Icon::ChevronRight => Some("chevron-right"),
+        Icon::ChevronDown => Some("chevron-down"),
+        Icon::Collapse => Some("chevrons-left"),
+        Icon::Expand => Some("chevrons-right"),
+        Icon::Grip => Some("grip"),
+        Icon::Plus => Some("plus"),
+        Icon::Sun => Some("sun"),
+        Icon::Moon => Some("moon"),
+        _ => None,
+    };
+    if let Some(name) = shared {
+        appearance::icon(ui, center, name, color);
+        return;
+    }
     let painter = ui.painter();
     let point = |x, y| center + vec2(x, y);
     let stroke = Stroke::new(1.15_f32, color);
-    let line = |x1, y1, x2, y2| painter.line_segment([point(x1, y1), point(x2, y2)], stroke);
     let path = |points: &[(f32, f32)]| points.iter().map(|&(x, y)| point(x, y)).collect();
     match icon {
         Icon::File | Icon::Json | Icon::Xml => {
@@ -1053,11 +1427,7 @@ fn paint_icon(ui: &Ui, icon: Icon, center: Pos2, color: Color32, filled: bool) {
                 (5.0, 7.0),
                 (-5.0, 7.0),
             ]);
-            let fold = if filled {
-                Color32::from_gray(59)
-            } else {
-                color
-            };
+            let fold = if filled { appearance::panel(ui) } else { color };
             painter.add(egui::Shape::convex_polygon(
                 outline,
                 if filled { color } else { Color32::TRANSPARENT },
@@ -1092,7 +1462,7 @@ fn paint_icon(ui: &Ui, icon: Icon, center: Pos2, color: Color32, filled: bool) {
                 }
             }
         }
-        Icon::Folder | Icon::FolderPlus | Icon::Open => {
+        Icon::Folder => {
             let outline = path(&[
                 (-7.0, -5.0),
                 (-2.0, -5.0),
@@ -1106,81 +1476,8 @@ fn paint_icon(ui: &Ui, icon: Icon, center: Pos2, color: Color32, filled: bool) {
                 if filled { color } else { Color32::TRANSPARENT },
                 stroke,
             ));
-            if matches!(icon, Icon::FolderPlus) {
-                line(-2.0, 1.0, 2.0, 1.0);
-                line(0.0, -1.0, 0.0, 3.0);
-            } else if matches!(icon, Icon::Open) {
-                line(-5.0, 1.0, 6.0, 1.0);
-            }
         }
-        Icon::Close => {
-            line(-3.1, -3.1, 3.1, 3.1);
-            line(-3.1, 3.1, 3.1, -3.1);
-        }
-        Icon::Plus => {
-            line(-5.0, 0.0, 5.0, 0.0);
-            line(0.0, -5.0, 0.0, 5.0);
-        }
-        Icon::ChevronRight => {
-            painter.add(egui::Shape::line(
-                path(&[(-2.0, -3.0), (1.2, 0.0), (-2.0, 3.0)]),
-                stroke,
-            ));
-        }
-        Icon::ChevronDown => {
-            painter.add(egui::Shape::line(
-                path(&[(-3.0, -1.5), (0.0, 1.5), (3.0, -1.5)]),
-                stroke,
-            ));
-        }
-        Icon::Collapse | Icon::Expand => {
-            let direction = if matches!(icon, Icon::Collapse) {
-                -1.0
-            } else {
-                1.0
-            };
-            for x in [-2.1, 2.1] {
-                let outer = x + 1.6 * direction;
-                let inner = x - 1.6 * direction;
-                painter.add(egui::Shape::line(
-                    path(&[(inner, -3.0), (outer, 0.0), (inner, 3.0)]),
-                    stroke,
-                ));
-            }
-        }
-        Icon::Grip => {
-            for x in [-1.8, 1.8] {
-                for y in [-3.6, 0.0, 3.6] {
-                    painter.circle_filled(point(x, y), 0.85, color);
-                }
-            }
-        }
-        Icon::Sun => {
-            painter.circle_stroke(center, 3.0, stroke);
-            for step in 0..8 {
-                let angle = std::f32::consts::TAU * step as f32 / 8.0;
-                let axis = vec2(angle.cos(), angle.sin());
-                painter.line_segment([center + axis * 4.8, center + axis * 6.5], stroke);
-            }
-        }
-        Icon::Moon => {
-            painter.add(egui::Shape::line(
-                path(&[
-                    (3.0, -5.5),
-                    (0.0, -5.0),
-                    (-3.5, -2.0),
-                    (-3.6, 2.0),
-                    (-1.0, 5.0),
-                    (3.0, 5.3),
-                    (5.3, 3.0),
-                    (2.5, 2.8),
-                    (0.7, 0.5),
-                    (0.9, -2.4),
-                    (3.0, -5.5),
-                ]),
-                stroke,
-            ));
-        }
+        _ => unreachable!("shared sidebar icon was handled above"),
     }
 }
 
@@ -1193,7 +1490,7 @@ mod tests {
             id,
             name: format!("note-{id}.txt"),
             path: None,
-            dirty: false,
+            state: "New",
         }
     }
 

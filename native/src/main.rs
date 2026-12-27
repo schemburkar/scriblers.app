@@ -1,6 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod appearance;
+mod dialogs;
 mod editor;
 mod instance;
+mod menus;
 mod search;
 mod sidebar;
 mod spell;
@@ -41,6 +44,7 @@ fn main() -> eframe::Result {
             .unwrap();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_decorations(!cfg!(windows))
             .with_inner_size([1280., 800.])
             .with_min_inner_size([540., 330.])
             .with_icon(icon),
@@ -79,6 +83,21 @@ impl Tab {
             saving: false,
             save_when_loaded: None,
             jump: None,
+        }
+    }
+    fn state(&self) -> &'static str {
+        if self.loading {
+            "Loading"
+        } else if self.saving {
+            "Saving"
+        } else if self.meta.unloaded && self.meta.warning.is_some() {
+            "Unavailable"
+        } else if self.meta.path.is_none() {
+            "New"
+        } else if self.dirty() {
+            "Edited"
+        } else {
+            "Saved"
         }
     }
     fn dirty(&self) -> bool {
@@ -129,6 +148,7 @@ struct App {
     selected: u64,
     next: u64,
     sidebar: Sidebar,
+    compact_title: bool,
     search: search::Search,
     zoom: f32,
     dark: Option<bool>,
@@ -224,21 +244,27 @@ impl App {
                     }
                 }
             }
+            for (name, family) in [
+                ("segoeui.ttf", egui::FontFamily::Proportional),
+                ("consola.ttf", egui::FontFamily::Monospace),
+            ] {
+                if let Ok(bytes) = std::fs::read(dir.join(name)) {
+                    fonts
+                        .font_data
+                        .insert(name.into(), egui::FontData::from_owned(bytes).into());
+                    fonts
+                        .families
+                        .entry(family)
+                        .or_default()
+                        .insert(0, name.into());
+                }
+            }
+            if let Ok(bytes) = std::fs::read(dir.join("seguisb.ttf")) {
+                appearance::install_semibold(&mut fonts, bytes);
+            }
             ctx.set_fonts(fonts);
         }
-        ctx.all_styles_mut(|style| {
-            style
-                .text_styles
-                .insert(egui::TextStyle::Small, egui::FontId::proportional(12.));
-            style
-                .text_styles
-                .insert(egui::TextStyle::Body, egui::FontId::proportional(14.));
-            style.visuals.override_text_color = Some(if style.visuals.dark_mode {
-                egui::Color32::from_gray(222)
-            } else {
-                egui::Color32::from_gray(36)
-            });
-        });
+        appearance::configure(&ctx);
         let app = Self::empty(ctx, inbox);
         app.worker(|| Event::Restored(storage::restore()));
         app
@@ -257,6 +283,7 @@ impl App {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_micros() as u64,
+            compact_title: cfg!(windows),
             sidebar: Sidebar::new(serde_json::Value::Null),
             search: Default::default(),
             zoom: 100.,
@@ -301,7 +328,7 @@ impl App {
                 id: t.meta.id,
                 name: t.meta.name.clone(),
                 path: t.meta.path.as_ref().map(|p| p.display().to_string()),
-                dirty: t.dirty(),
+                state: t.state(),
             })
             .collect()
     }
@@ -557,7 +584,11 @@ impl App {
     }
     fn rename(&mut self, id: u64, name: &str) -> Result<(), String> {
         let Some(t) = self.tab(id) else { return Ok(()) };
-        let name = name.trim();
+        let name = if t.meta.path.is_some() {
+            name
+        } else {
+            name.trim()
+        };
         if name.is_empty() {
             return Err("Enter a name.".into());
         }
@@ -804,6 +835,135 @@ mod integration {
         }
         let e = &a.tab(id).unwrap().editor;
         assert_eq!((e.anchor, e.cursor), (7, 12));
+    }
+    #[test]
+    fn rename_selects_the_name_and_keeps_text_in_the_editor_intact() {
+        let mut a = app();
+        frame(&mut a, vec![Input::Text("draft".into())]);
+        a.action(Action::Rename(a.selected));
+        for _ in 0..3 {
+            frame(&mut a, vec![]);
+        }
+        frame(&mut a, vec![Input::Text("Notebook".into())]);
+        assert!(matches!(&a.dialog,Some(Dialog::Rename(_,name,_)) if name=="Notebook"));
+        frame(
+            &mut a,
+            vec![Input::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(a.dialog.is_none());
+        assert_eq!(a.tabs[0].meta.name, "Notebook");
+        frame(&mut a, vec![]);
+        frame(&mut a, vec![Input::Text("!".into())]);
+        assert_eq!(a.tabs[0].editor.text, "draft!");
+    }
+    #[test]
+    fn search_escape_restores_editor_focus_and_selection() {
+        let mut a = app();
+        frame(&mut a, vec![Input::Text("draft".into())]);
+        frame(&mut a, vec![key(Key::A)]);
+        a.search.open();
+        frame(&mut a, vec![]);
+        frame(&mut a, vec![Input::Text("search".into())]);
+        frame(
+            &mut a,
+            vec![Input::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(!a.search.open);
+        assert_eq!(a.tabs[0].editor.text, "draft");
+        frame(&mut a, vec![Input::Text("new".into())]);
+        assert_eq!(a.tabs[0].editor.text, "new");
+    }
+    #[test]
+    fn keyboard_reordering_preserves_active_editor() {
+        let mut a = app();
+        let first = a.selected;
+        frame(&mut a, vec![key(Key::N)]);
+        let second = a.selected;
+        let press = |key, modifiers| Input::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        frame(&mut a, vec![press(Key::F6, Modifiers::NONE)]);
+        frame(&mut a, vec![]);
+        frame(&mut a, vec![press(Key::ArrowUp, Modifiers::ALT)]);
+        assert_eq!(a.sidebar.ordered_ids(), vec![second, first]);
+        assert_eq!(a.selected, second);
+    }
+    #[test]
+    fn keyboard_navigation_transfers_focus_without_editing() {
+        let mut a = app();
+        let first = a.selected;
+        frame(&mut a, vec![key(Key::N)]);
+        let second = a.selected;
+        let plain = |key| Input::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        frame(&mut a, vec![plain(Key::F6)]);
+        frame(&mut a, vec![]);
+        assert!(a.sidebar.has_focus(&a.ctx));
+        frame(&mut a, vec![plain(Key::ArrowUp)]);
+        frame(&mut a, vec![]);
+        frame(&mut a, vec![plain(Key::Enter)]);
+        assert_eq!(a.selected, first);
+        assert!(a.tab(first).unwrap().editor.text.len_chars() == 0);
+        assert!(a.tab(second).unwrap().editor.text.len_chars() == 0);
+        frame(&mut a, vec![Input::Text("active".into())]);
+        assert_eq!(a.tab(first).unwrap().editor.text, "active");
+    }
+
+    #[test]
+    fn screen_reader_sees_visible_unicode_text_and_selection() {
+        let mut a = app();
+        a.ctx.enable_accesskit();
+        frame(&mut a, vec![Input::Text("café😀".into())]);
+        frame(&mut a, vec![key(Key::A)]);
+        let ctx = a.ctx.clone();
+        let tree = ctx
+            .run(RawInput::default(), |ctx| a.draw(ctx))
+            .platform_output
+            .accesskit_update
+            .unwrap();
+        use egui::accesskit::Role;
+        let (_, editor) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::MultilineTextInput)
+            .unwrap();
+        assert_eq!(editor.label(), Some("Editor, Untitled"));
+        let sel = editor.text_selection().unwrap();
+        assert_eq!(sel.anchor.character_index, 0);
+        assert_eq!(sel.focus.character_index, 5);
+        let (_, run) = tree
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == sel.focus.node)
+            .unwrap();
+        assert_eq!(run.value(), Some("café😀"));
+        assert_eq!(run.character_lengths(), &[1, 1, 1, 2, 4]);
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, n)| n.role() == Role::Tab && n.is_selected() == Some(true))
+        );
     }
     #[test]
     fn ctrl_tab_keeps_each_edit_history_and_selection() {
