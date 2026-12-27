@@ -1,29 +1,37 @@
 param(
     [Parameter(Mandatory)][string]$Installer,
+    [Parameter(Mandatory)][string]$MsiInstaller,
     [Parameter(Mandatory)][string]$Version,
     [string]$Notes = ""
 )
 
 $ErrorActionPreference = "Stop"
-$setup = Get-Item -LiteralPath $Installer
 $tauri = Join-Path $PSScriptRoot "../node_modules/.bin/tauri.cmd"
-
-# Sign the updater payload in the same format Tauri expects.
-& $tauri signer sign --app-version $Version $setup.FullName
-if ($LASTEXITCODE) { throw "Could not sign the updater payload." }
-
-$signature = (Get-Content -LiteralPath "$($setup.FullName).sig" -Raw).Trim()
-$asset = [Uri]::EscapeDataString($setup.Name)
 $tag = [Uri]::EscapeDataString("v$Version")
+
+function New-UpdateEntry($Setup) {
+    & $tauri signer sign --app-version $Version $Setup.FullName | Out-Host
+    if ($LASTEXITCODE) { throw "Could not sign $($Setup.Name)." }
+
+    $asset = [Uri]::EscapeDataString($Setup.Name)
+    @{
+        signature = (Get-Content -LiteralPath "$($Setup.FullName).sig" -Raw).Trim()
+        url = "https://github.com/schemburkar/scriblers.app/releases/download/$tag/$asset"
+    }
+}
+
+$setup = Get-Item -LiteralPath $Installer
+$msi = Get-Item -LiteralPath $MsiInstaller
+$nsisEntry = New-UpdateEntry $setup
+$msiEntry = New-UpdateEntry $msi
 $manifest = [ordered]@{
     version = $Version
     notes = $Notes
     pub_date = [DateTimeOffset]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
     platforms = @{
-        "windows-x86_64-nsis" = @{
-            signature = $signature
-            url = "https://github.com/schemburkar/scriblers.app/releases/download/$tag/$asset"
-        }
+        "windows-x86_64" = $msiEntry
+        "windows-x86_64-msi" = $msiEntry
+        "windows-x86_64-nsis" = $nsisEntry
     }
 }
 

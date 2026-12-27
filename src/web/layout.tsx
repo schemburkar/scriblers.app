@@ -33,7 +33,7 @@ export function Layout() {
       <Outlet />
       <footer className="site-footer">
         <div><Link className="site-wordmark" to="/">Scriblers</Link><span>Open-source plain-text notepad</span></div>
-        <div><a href={latestRelease}>Releases</a><a href={repository}>GitHub <ArrowUpRight size={13} /></a></div>
+        <div><Link to="/download-thanks">Install guide</Link><a href={latestRelease}>Releases</a><a href={repository}>GitHub <ArrowUpRight size={13} /></a></div>
       </footer>
     </div>
   );

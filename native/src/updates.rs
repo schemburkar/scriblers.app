@@ -1,11 +1,44 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use minisign_verify::{PublicKey, Signature};
-use std::{collections::HashMap, io::Write, path::PathBuf, time::Duration};
+use std::{
+    collections::HashMap,
+    io::Write,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 const MANIFEST_URL: &str =
     "https://github.com/schemburkar/scriblers.app/releases/latest/download/latest.json";
 const PUBLIC_KEY: &str = "RWSj8ffrciZMxnNX97fttNQziRnlGLjZJ3KWJuVacRFc/eCgUrDy4f/c";
-const WINDOWS_TARGET: &str = "windows-x86_64-nsis";
+
+#[derive(Clone, Copy)]
+enum Installer {
+    Nsis,
+    Msi,
+}
+
+impl Installer {
+    fn target(self) -> &'static str {
+        match self {
+            Self::Nsis => "windows-x86_64-nsis",
+            Self::Msi => "windows-x86_64-msi",
+        }
+    }
+
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Nsis => ".exe",
+            Self::Msi => ".msi",
+        }
+    }
+
+    fn matches(self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Nsis => bytes.starts_with(b"MZ"),
+            Self::Msi => bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
+        }
+    }
+}
 
 #[derive(serde::Deserialize)]
 struct Manifest {
@@ -23,6 +56,7 @@ struct Platform {
 pub struct Release {
     pub version: String,
     installer: Platform,
+    kind: Installer,
 }
 
 pub enum State {
@@ -70,13 +104,17 @@ fn verify_installer(bytes: &[u8], release: &Release) -> Result<(), String> {
     if version != Some(release.version.as_str()) {
         return Err("The installer signature does not match the announced version.".into());
     }
-    if !bytes.starts_with(b"MZ") {
-        return Err("The release is missing a Windows setup executable.".into());
+    if !release.kind.matches(bytes) {
+        return Err("The installer format does not match this Scriblers installation.".into());
     }
     Ok(())
 }
 
-fn read_manifest(bytes: &[u8], installed: &semver::Version) -> Result<State, String> {
+fn read_manifest(
+    bytes: &[u8],
+    installed: &semver::Version,
+    kind: Installer,
+) -> Result<State, String> {
     let mut manifest: Manifest = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let version = manifest
         .version
@@ -87,22 +125,32 @@ fn read_manifest(bytes: &[u8], installed: &semver::Version) -> Result<State, Str
         return Ok(State::Current);
     }
 
-    let installer = manifest
-        .platforms
-        .remove(WINDOWS_TARGET)
-        .ok_or("No Windows x64 installer is available for this release.")?;
+    let installer = manifest.platforms.remove(kind.target()).ok_or_else(|| {
+        format!(
+            "No installer for {} is available for this release.",
+            kind.target()
+        )
+    })?;
     Ok(State::Available(Release {
         version: version.to_string(),
         installer,
+        kind,
     }))
 }
 
+#[cfg(all(windows, target_arch = "x86_64"))]
 pub fn check() -> Result<State, String> {
-    if !cfg!(all(windows, target_arch = "x86_64")) {
-        return Err("Updates currently target Windows x64.".into());
-    }
     let installed = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
-    read_manifest(&fetch(MANIFEST_URL, 64 * 1024)?, &installed)
+    read_manifest(
+        &fetch(MANIFEST_URL, 64 * 1024)?,
+        &installed,
+        installed_kind()?,
+    )
+}
+
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+pub fn check() -> Result<State, String> {
+    Err("Updates currently target Windows x64.".into())
 }
 
 pub fn download(release: Release) -> Result<State, String> {
@@ -111,7 +159,7 @@ pub fn download(release: Release) -> Result<State, String> {
 
     let mut file = tempfile::Builder::new()
         .prefix("update-")
-        .suffix(".exe")
+        .suffix(release.kind.suffix())
         .tempfile_in(crate::storage::root()?)
         .map_err(|e| e.to_string())?;
     file.write_all(&bytes).map_err(|e| e.to_string())?;
@@ -119,23 +167,142 @@ pub fn download(release: Release) -> Result<State, String> {
     Ok(State::Ready(path))
 }
 
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn installed_kind() -> Result<Installer, String> {
+    use std::{ffi::OsString, io, os::windows::ffi::OsStringExt, ptr};
+    use windows_sys::{
+        Win32::{
+            Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS},
+            System::Registry::{
+                HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY, RegGetValueW,
+            },
+        },
+        w,
+    };
+
+    let mut value = vec![0u16; 32768];
+    let mut size = (value.len() * size_of::<u16>()) as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!("Software\\Scriblers\\Scriblers"),
+            w!("MsiExecutable"),
+            RRF_SUBKEY_WOW6464KEY | RRF_RT_REG_SZ,
+            ptr::null_mut(),
+            value.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    match status {
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => return Ok(Installer::Nsis),
+        ERROR_SUCCESS => {}
+        error => return Err(io::Error::from_raw_os_error(error as i32).to_string()),
+    }
+    let length = (size as usize / size_of::<u16>()).saturating_sub(1);
+    let marker = PathBuf::from(OsString::from_wide(&value[..length]));
+    let this_exe = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .map_err(|e| e.to_string())?;
+    Ok(
+        if marker.canonicalize().is_ok_and(|path| path == this_exe) {
+            Installer::Msi
+        } else {
+            Installer::Nsis
+        },
+    )
+}
+
+pub fn install(path: &Path) -> Result<(), String> {
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some("exe") => std::process::Command::new(path)
+            .args(["/P", "/UPDATE", "/R"])
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string()),
+        #[cfg(windows)]
+        Some("msi") => install_msi(path),
+        _ => Err("Invalid update installer type.".into()),
+    }
+}
+
+#[cfg(windows)]
+fn install_msi(path: &Path) -> Result<(), String> {
+    use std::{
+        ffi::OsString,
+        io,
+        os::windows::ffi::{OsStrExt, OsStringExt},
+        ptr,
+    };
+    use windows_sys::{
+        Win32::{
+            System::SystemInformation::GetSystemDirectoryW,
+            UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOW},
+        },
+        w,
+    };
+
+    let mut system = vec![0u16; 32768];
+    let length = unsafe { GetSystemDirectoryW(system.as_mut_ptr(), system.len() as u32) } as usize;
+    if length == 0 || length >= system.len() {
+        return Err(io::Error::last_os_error().to_string());
+    }
+    let msiexec = PathBuf::from(OsString::from_wide(&system[..length])).join("msiexec.exe");
+    let exe = msiexec
+        .as_os_str()
+        .encode_wide()
+        .chain([0])
+        .collect::<Vec<_>>();
+    let mut parameters = OsString::from("/i \"");
+    parameters.push(path);
+    parameters.push("\" /passive /promptrestart AUTOLAUNCHAPP=1");
+    let parameters = parameters.encode_wide().chain([0]).collect::<Vec<_>>();
+    let status = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            w!("open"),
+            exe.as_ptr(),
+            parameters.as_ptr(),
+            ptr::null(),
+            SW_SHOW,
+        )
+    } as isize;
+    if status <= 32 {
+        return Err(format!(
+            "Windows Installer could not start (shell error {status})."
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const FEED: &[u8] = br#"{"version":"v0.3.0","platforms":{"windows-x86_64-nsis":{"url":"https://example.com/setup.exe","signature":"ZmFrZQ=="}}}"#;
+    const FEED: &[u8] = br#"{
+        "version": "v0.3.0",
+        "platforms": {
+            "windows-x86_64": {"url": "https://example.com/setup.msi", "signature": "ZmFrZQ=="},
+            "windows-x86_64-nsis": {"url": "https://example.com/setup.exe", "signature": "ZmFrZQ=="},
+            "windows-x86_64-msi": {"url": "https://example.com/setup.msi", "signature": "ZmFrZQ=="}
+        }
+    }"#;
 
     #[test]
     fn reads_the_tauri_manifest() {
-        let State::Available(release) =
-            read_manifest(FEED, &semver::Version::new(0, 2, 0)).unwrap()
-        else {
-            panic!("expected newer release");
-        };
-        assert_eq!(release.version, "0.3.0");
-        assert_eq!(release.installer.url, "https://example.com/setup.exe");
+        for (kind, asset) in [
+            (Installer::Nsis, "https://example.com/setup.exe"),
+            (Installer::Msi, "https://example.com/setup.msi"),
+        ] {
+            let State::Available(release) =
+                read_manifest(FEED, &semver::Version::new(0, 2, 0), kind).unwrap()
+            else {
+                panic!("expected newer release");
+            };
+            assert_eq!(release.version, "0.3.0");
+            assert_eq!(release.installer.url, asset);
+        }
         assert!(matches!(
-            read_manifest(FEED, &semver::Version::new(0, 3, 0)).unwrap(),
+            read_manifest(FEED, &semver::Version::new(0, 3, 0), Installer::Nsis).unwrap(),
             State::Current
         ));
     }
@@ -144,7 +311,7 @@ mod tests {
     fn rejects_invalid_signatures() {
         PublicKey::from_base64(PUBLIC_KEY).unwrap();
         let State::Available(release) =
-            read_manifest(FEED, &semver::Version::new(0, 2, 0)).unwrap()
+            read_manifest(FEED, &semver::Version::new(0, 2, 0), Installer::Nsis).unwrap()
         else {
             panic!("expected newer release");
         };

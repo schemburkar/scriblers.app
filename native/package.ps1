@@ -45,7 +45,8 @@ try {
 
     & $MakeNsis "/DVERSION=$version" setup.nsi
     if ($LASTEXITCODE) { throw 'Packaging failed.' }
+    & ./msi.ps1 -Version $version
     if ($Sign) {
-        & ./manifest.ps1 -Installer "target/release/Scriblers_${version}_x64-setup.exe" -Version $version
+        & ./manifest.ps1 -Installer "target/release/Scriblers_${version}_x64-setup.exe" -MsiInstaller "target/release/Scriblers_${version}_x64_en-US.msi" -Version $version
     }
 } finally { Pop-Location }

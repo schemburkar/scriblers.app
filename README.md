@@ -1,76 +1,45 @@
 # Scriblers
 
-Scriblers is a blazing-fast, lightweight tabbed notepad application built with **Tauri**, **React**, and **TypeScript**. Designed for distraction-free writing, it combines the performance of Rust with a modern, responsive UI.
+Scriblers is an offline plain-text editor for Windows. Write in several tabs, group related notes, and search across open files and unsaved drafts. Each tab keeps its own selection and undo history while the app is open.
 
-![Version](https://img.shields.io/github/package-json/v/schemburkar/scriblers.app)
-![License](https://img.shields.io/github/license/schemburkar/scriblers.app)
-[![Builds](https://github.com/schemburkar/scriblers.app/actions/workflows/publish.yml/badge.svg)](https://github.com/schemburkar/scriblers.app/actions/workflows/publish.yml)
+[Website](https://scriblers.app) · [Download the Windows x64 MSI](https://scriblers.app/download/windows) · [All published installers](https://github.com/schemburkar/scriblers.app/releases/latest)
 
+## Installing and updating
 
-## Features
-- **Tabbed Interface**: Seamlessly manage multiple documents with open, close, and duplicate tabs.
-- **Smart Switcher**: High-performance `Ctrl + Tab` dialog with visual previews and smooth scrolling.
-- **Auto-Save**: Background persistence to never lose your work.
-- **Native Performance**: Tiny binary and low RAM usage via Tauri 2.0 (Rust core).
-- **Theming**: System-aware light/dark mode toggle.
-- **Privacy-Focused**: Fully offline, no tracking or data collection.
+Use the MSI for a machine-wide installation. Windows may ask for administrator approval. When a per-user setup EXE is available, it installs for the current account. Existing users can choose **Help → Check for updates** to stay on their installation type.
 
+The first native launch imports saved Tauri tabs, groups and drafts. It leaves the old stores intact. Unsaved edits made after migration are stored separately, so switching back to an older build will reopen an earlier snapshot.
 
-##  Tech Stack
+## Project layout
 
+| Directory | Purpose |
+| --- | --- |
+| [native](native/) | Windows desktop app in Rust, including the editor, updater, MSI and NSIS packaging |
+| [src/web](src/web/) and [functions](functions/) | Public website, interactive preview and download routing |
+| [src-tauri](src-tauri/) and the legacy React desktop components in [src](src/) | Previous desktop client retained for migration testing and the [comparison benchmark](native/bench/) |
 
+Only the Rust desktop project produces new Windows releases. The website has its own Vite build. Installer links follow the latest published GitHub release and exclude drafts.
 
-- **Frontend**: [React 19](https://react.dev), [TypeScript](https://www.typescriptlang.org)
-- **Core**: [Tauri 2.0](https://.tauri.app) (Rust)
-- **Components**: [Shadcn UI](https://ui.shadcn.com)
-- **Styling**: [Tailwind CSS](https://tailwindcss.com)
-- **Icons**: [Lucide React](https://lucide.dev)
+## Development
 
+For the desktop app, use stable Rust with the Windows MSVC toolchain. Run from the repository root in PowerShell with an isolated test profile.
 
-##  Getting Started
-
-### Prerequisites
-
-Install the following development tools:
-- **Node.js**: `20.19+` on Node 20, or `22.12+`
-- **Rust**: current stable toolchain (via rustup)
-- **System Build Tools**: Follow the [Tauri Setup Guide](https://v2.tauri.app/start/prerequisites/) for your specific OS.
-
-### Installation
-
-1. **Clone the repository**:
-
-```bash
-   git clone github.com
-   cd scriblers
-```
-1. **Install dependencies:**:
-
-```bash
-npm install
-```
-### Development
-
-
-
-Run the app in development mode with hot-reloading:
-
-```bash
-npm run tauri dev
+```powershell
+$env:SCRIBLERS_NATIVE_HOME = "$PWD\native\target\trial"
+cargo run --locked --release --manifest-path native/Cargo.toml
 ```
 
-### Build
+See the [native build and upgrade guide](native/README.md) for testing and packaging.
 
+For the public website, install Node.js and run the following commands.
 
-Create a production-ready, minified bundle:
-
-```bash
- npm run tauri build
+```sh
+npm ci
+npm run dev:web
+npm run build:web
 ```
 
-On Windows, the MSI installer is written to `src-tauri/target/release/bundle/msi/`.
-
-
+Cloudflare Pages serves `dist-web` and the download function. Local Vite previews link to the GitHub releases page.
 
 ## Keyboard Shortcuts
 
@@ -96,7 +65,7 @@ We welcome contributions! Please follow these steps:
 Follow the Conventional Commits specification.
 
 1. Ensure TypeScript types are strictly defined (no any).
-1. Run npm run lint before submitting a PR.
+1. Run the checks for the project you changed before submitting a PR.
 
 
 ## License

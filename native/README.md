@@ -1,6 +1,6 @@
 # Scriblers Native
 
-This branch keeps the Tauri app and website intact. The desktop experiment in this directory uses Rust, eframe/egui and Ropey. It runs without Node, a JavaScript engine or a WebView. The Windows x64 build is the tested target.
+The Windows desktop app uses Rust, eframe/egui and Ropey. It runs without Node, a JavaScript engine or a WebView. The Windows x64 build is the tested target.
 
 ## Run from the repository root
 
@@ -55,11 +55,18 @@ See [Windows benchmarking](bench/README.md) for the isolated process-tree compar
 
 ## Windows packaging and upgrades
 
-Run `./native/package.ps1` from the repository root. Use `-MakeNsis` for a custom NSIS path. The x64 release outputs are `native/target/release/scriblers.exe` and `Scriblers_0.3.0_x64-setup.exe`. The installer uses the per-user Scriblers install directory, uninstall key, existing shortcuts and `app.scriblers` taskbar identity. The app and setup EXEs have no Authenticode signature.
+Run `./native/package.ps1` with NSIS 3 and WiX 3.14.1 installed. Use `-MakeNsis` for a custom NSIS path. The MSI build reads the WiX installation root from `WIX`, searches for `candle.exe` on PATH, then checks the Tauri tool cache. The release folder contains `scriblers.exe` and two x64 installers. Neither uses Authenticode.
 
-For the update channel use `./native/package.ps1 -Sign` with the same Tauri updater key and password as production. This generates a detached installer signature and `latest.json`. The existing Tauri updater requires the matching signature. The native client also checks the version embedded in the signature. The manual Build native Windows release workflow builds artifacts without publishing. The existing Tauri publish workflow remains separate.
+| Installer | Scope | Update entry |
+| --- | --- | --- |
+| `Scriblers_0.3.0_x64_en-US.msi` | Per machine, may require administrator approval | `windows-x86_64-msi` |
+| `Scriblers_0.3.0_x64-setup.exe` | Per user | `windows-x86_64-nsis` |
 
-The migration targets **0.2.0 Windows x64 per-user NSIS**. The feed only advertises `windows-x86_64-nsis` to avoid applying an NSIS update to an MSI installation. Older clients without installer-specific target support need a separate upgrade path, such as installing 0.2.0 first. Keep the 0.2.0 installer available. Before promotion, test a signed update on an isolated installed profile, verify drafts and linked files after restart, and check a second launch and uninstall. Upload the exact setup, its .sig and latest.json together to the matching v0.3.0 release only after validation. Reverting to Tauri reopens the old snapshot and cannot recover newer native edits automatically.
+The MSI keeps the published 0.2.0 UpgradeCode, machine scope and executable component. A registry marker identifies the installed MSI executable for subsequent updates. The generic `windows-x86_64` entry remains MSI for older clients. Both installers use the existing Scriblers identity and keep the application data directory.
+
+The Windows workflow runs on desktop changes to main. It builds both installers, signs the updater payloads with the existing Tauri key and stages a draft GitHub release. For a local equivalent use `./native/package.ps1 -Sign` with the signing environment configured. The release requires both installers, their two detached signatures and `latest.json`. The native updater verifies the installer signature and signed version.
+
+Before publishing, exercise an installed 0.2.0 MSI upgrade, a per-user NSIS upgrade and a subsequent launch in each profile. Check the install path, file associations, shortcuts, drafts and linked documents, then test uninstall. Keep the previous installer available. Reopening Tauri reads its old snapshot, without edits made later in the native app.
 
 ## Remaining parity checks
 
@@ -69,4 +76,4 @@ The migration targets **0.2.0 Windows x64 per-user NSIS**. The feed only adverti
 - Windows spell checking depends on installed language support. Other platforms have no spelling provider here. macOS and Linux builds have not been validated.
 - The installer was built locally. Installation, upgrade, uninstall, signed release publishing, live update, and Explorer drag-and-drop still need end-to-end verification. Automated file-drop tests inject egui drop events. No production release was changed.
 
-Keep the existing desktop build as the release target until these checks pass.
+Keep the release in draft until the installed upgrade checks pass.

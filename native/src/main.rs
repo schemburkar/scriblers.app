@@ -455,13 +455,11 @@ impl App {
                 {
                     if self.install
                         && let updates::State::Ready(path) = &self.update
-                        && let Err(e) = std::process::Command::new(path)
-                            .args(["/P", "/UPDATE", "/R"])
-                            .spawn()
+                        && let Err(e) = updates::install(path)
                     {
-                        self.update = updates::State::Failed(e.to_string());
+                        self.update = updates::State::Failed(e.clone());
                         self.quitting = false;
-                        self.error = Some(e.to_string());
+                        self.error = Some(e);
                         return;
                     }
                     self.closed = true;

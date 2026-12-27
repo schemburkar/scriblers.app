@@ -123,7 +123,7 @@ export function Home() {
     <main className="site-main">
       <section className="site-hero" aria-labelledby="hero-title">
         <div>
-          <p className="site-platform"><span /> A lightweight plain-text notepad</p>
+          <p className="site-platform"><span /> A lightweight notepad for Windows</p>
           <h1 id="hero-title">Fast, simple,<br /><em>tabbed</em> writing.</h1>
         </div>
         <div className="hero-intro">
@@ -139,7 +139,7 @@ export function Home() {
       <FeatureSection id="writing" heading="A quiet place to write." items={writingFeatures} />
       <section className="site-bottom">
         <h2>Open a fresh tab.</h2>
-        <a className="site-primary" href={windowsInstaller}>Get the installer <ArrowRight size={17} /></a>
+        <a className="site-primary" href={windowsInstaller}>Download Windows MSI · x64 <ArrowRight size={17} /></a>
       </section>
     </main>
   );

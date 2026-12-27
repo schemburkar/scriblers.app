@@ -2,9 +2,23 @@ name: Build native Windows release
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'native/**'
+      - '!native/**/*.md'
+      - '!native/bench/**'
+      - 'public/Square71x71Logo.png'
+      - 'src-tauri/icons/icon.ico'
+      - 'src-tauri/tauri.conf.json'
+      - '.github/workflows/build-native.yml'
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -29,6 +43,11 @@ jobs:
           if ($LASTEXITCODE) { throw "npm ci failed" }
           choco install nsis --yes --no-progress
           if ($LASTEXITCODE) { throw "NSIS installation failed" }
+          if (!(Test-Path "$env:WIX\bin\candle.exe")) {
+            choco install wixtoolset --version=3.14.1 --yes --no-progress
+            if ($LASTEXITCODE) { throw "WiX installation failed" }
+            "WIX=${env:ProgramFiles(x86)}\WiX Toolset v3.14" >> $env:GITHUB_ENV
+          }
 
       - name: Build and sign updater payload
         env:
@@ -46,4 +65,31 @@ jobs:
           path: |
             native/target/release/Scriblers_*_x64-setup.exe
             native/target/release/Scriblers_*_x64-setup.exe.sig
+            native/target/release/Scriblers_*_x64_en-US.msi
+            native/target/release/Scriblers_*_x64_en-US.msi.sig
             native/target/release/latest.json
+
+      - name: Stage installers in a draft release
+        if: github.ref == 'refs/heads/main'
+        working-directory: native/target/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content latest.json -Raw | ConvertFrom-Json).version
+          $tag = "v$version"
+          $assets = @("Scriblers_${version}_x64_en-US.msi", "Scriblers_${version}_x64-setup.exe")
+          $assets += @($assets | ForEach-Object { "$_.sig" })
+          $assets += "latest.json"
+          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw "Could not check existing releases" }
+          $existing = $releases | Where-Object tag_name -eq $tag
+          if (!$existing) {
+            gh release create $tag --draft --target $env:GITHUB_SHA --title "Scriblers.app $tag" --generate-notes @assets
+          } elseif ($existing.draft) {
+            gh release edit $tag --draft --target $env:GITHUB_SHA
+            if ($LASTEXITCODE) { throw "Could not update draft target" }
+            gh release upload $tag --clobber @assets
+          } else {
+            Write-Host "Leaving the published release unchanged."
+          }
+          if ($LASTEXITCODE) { throw "Could not prepare the release draft" }

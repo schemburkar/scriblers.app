@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <?define AppComponent = "b049d1c5-bc1e-519a-8e98-f1b197b1d5a8" ?>
+  <Product Id="*" Name="Scriblers" Manufacturer="Scriblers" Language="1033"
+           Version="$(var.ReleaseVersion)" UpgradeCode="135672c6-0b2f-5486-a82d-3e7c9c375453">
+    <Package InstallerVersion="450" InstallScope="perMachine" Platform="x64" Compressed="yes" />
+    <Media Id="1" Cabinet="scriblers.cab" EmbedCab="yes" />
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of Scriblers is already installed." />
+
+    <Icon Id="ProductIcon" SourceFile="..\src-tauri\icons\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <SetProperty Id="ARPNOMODIFY" Value="1" After="InstallValidate" Sequence="execute" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" />
+
+    <!-- The legacy Tauri MSI owns this machine component, even at a custom location.
+         A file-keyed search without a file signature returns its directory. -->
+    <Property Id="INSTALLDIR" Secure="yes">
+      <ComponentSearch Id="PreviousMsiDirectory" Guid="$(var.AppComponent)" Type="file" />
+      <RegistrySearch Id="PreviousMachineDirectory" Root="HKLM" Key="Software\Scriblers\Scriblers"
+                      Name="InstallDir" Type="directory" Win64="yes" />
+    </Property>
+    <Property Id="DESKTOPSHORTCUTEXISTS" Secure="yes">
+      <DirectorySearch Id="DesktopShortcutSearch" Path="[DesktopFolder]" Depth="0">
+        <FileSearch Id="DesktopShortcutFile" Name="Scriblers.lnk" />
+      </DirectorySearch>
+    </Property>
+    <SetProperty Id="PerMachineDesktopFolder" Value="[DesktopFolder]" After="CostInitialize" />
+    <SetProperty Id="PerMachineProgramMenuFolder" Value="[ProgramMenuFolder]" After="SetPerMachineDesktopFolder" />
+    <Property Id="AUTOLAUNCHAPP" Secure="yes" />
+    <Property Id="LAUNCHAPPARGS" Secure="yes" />
+    <CustomAction Id="LaunchApplication" Impersonate="yes" FileKey="Path"
+                  ExeCommand="[LAUNCHAPPARGS]" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <RemoveShortcuts>Installed AND NOT UPGRADINGPRODUCTCODE</RemoveShortcuts>
+      <Custom Action="LaunchApplication" After="InstallFinalize">AUTOLAUNCHAPP AND NOT Installed</Custom>
+    </InstallExecuteSequence>
+
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Scriblers" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2">1</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2">1</Publish>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication">
+        WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed AND NOT AUTOLAUNCHAPP
+      </Publish>
+    </UI>
+    <UIRef Id="WixUI_InstallDir" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Scriblers">
+          <Component Id="Path" Guid="$(var.AppComponent)" Win64="yes">
+            <File Id="Path" Source="target\release\scriblers.exe" KeyPath="yes" Checksum="yes" />
+            <?include $(var.Associations) ?>
+          </Component>
+          <Component Id="RegistryEntries" Guid="5366ae1f-7691-54c2-99e6-9029a1fc2584" Win64="yes">
+            <RegistryValue Root="HKMU" Key="Software\Scriblers\Scriblers" Name="InstallDir"
+                           Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+          </Component>
+          <Component Id="MsiIdentity" Guid="*" Win64="yes">
+            <RegistryValue Root="HKLM" Key="Software\Scriblers\Scriblers" Name="MsiExecutable"
+                           Type="string" Value="[!Path]" KeyPath="yes" />
+          </Component>
+          <Component Id="ApplicationLicense" Guid="*" Win64="yes">
+            <File Id="License" Source="..\LICENSE" KeyPath="yes" />
+          </Component>
+          <Component Id="CMP_UninstallShortcut" Guid="1ece22d3-5225-5c60-a1c6-62be5a6d7908" Win64="yes">
+            <Shortcut Id="UninstallShortcut" Name="Uninstall Scriblers" Description="Uninstalls Scriblers"
+                      Target="[System64Folder]msiexec.exe" Arguments="/x [ProductCode]" />
+            <RemoveFolder Id="INSTALLDIR" On="uninstall" />
+            <RegistryValue Root="HKMU" Key="Software\Scriblers\Scriblers" Name="Uninstaller Shortcut"
+                           Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="PerMachineProgramMenuFolder" Name="Programs">
+        <Directory Id="ApplicationProgramsFolder" Name="Scriblers">
+          <Component Id="ApplicationShortcut" Guid="c737100b-49f6-591d-a584-6ccaeef761aa" Win64="yes">
+            <Shortcut Id="ApplicationStartMenuShortcut" Name="Scriblers" Description="Runs Scriblers"
+                      Target="[!Path]" Icon="ProductIcon" WorkingDirectory="INSTALLDIR">
+              <ShortcutProperty Key="System.AppUserModel.ID" Value="app.scriblers" />
+            </Shortcut>
+            <RemoveFolder Id="ApplicationProgramsFolder" On="uninstall" />
+            <RegistryValue Root="HKMU" Key="Software\Scriblers\Scriblers" Name="Start Menu Shortcut"
+                           Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="DesktopFolder" Name="Desktop" />
+      <Directory Id="PerMachineDesktopFolder" Name="Desktop">
+        <Component Id="ApplicationShortcutDesktop" Guid="1902751e-d0e5-5c4a-8b5b-4b77262841da" Win64="yes">
+          <Condition>NOT WIX_UPGRADE_DETECTED OR DESKTOPSHORTCUTEXISTS</Condition>
+          <Shortcut Id="ApplicationDesktopShortcut" Name="Scriblers" Description="Runs Scriblers"
+                    Target="[!Path]" WorkingDirectory="INSTALLDIR">
+            <ShortcutProperty Key="System.AppUserModel.ID" Value="app.scriblers" />
+          </Shortcut>
+          <RemoveFolder Id="PerMachineDesktopFolder" On="uninstall" />
+          <RegistryValue Root="HKMU" Key="Software\Scriblers\Scriblers" Name="Desktop Shortcut"
+                         Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="MainProgram" Title="Application" Level="1" ConfigurableDirectory="INSTALLDIR"
+             AllowAdvertise="no" Display="expand" Absent="disallow">
+      <ComponentRef Id="Path" />
+      <ComponentRef Id="RegistryEntries" />
+      <ComponentRef Id="MsiIdentity" />
+      <ComponentRef Id="ApplicationLicense" />
+      <Feature Id="ShortcutsFeature" Title="Shortcuts" Level="1">
+        <ComponentRef Id="CMP_UninstallShortcut" />
+        <ComponentRef Id="ApplicationShortcut" />
+        <ComponentRef Id="ApplicationShortcutDesktop" />
+      </Feature>
+    </Feature>
+  </Product>
+</Wix>
