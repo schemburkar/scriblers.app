@@ -15,6 +15,17 @@ pub(super) fn modal(ctx: &egui::Context, id: &str) -> egui::Modal {
         )
 }
 
+pub(super) fn actions<T>(
+    ui: &mut Ui,
+    contents: impl FnOnce(&mut Ui) -> T,
+) -> egui::InnerResponse<T> {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), 34.),
+        Layout::right_to_left(Align::Center),
+        contents,
+    )
+}
+
 pub(super) fn width(ui: &mut Ui, width: f32) {
     ui.set_width(width.min((ui.ctx().screen_rect().width() - 66.).max(150.)));
 }
@@ -187,7 +198,13 @@ impl App {
             return;
         };
         let closing = matches!(dialog, Dialog::Close(_));
-        let modal = modal(ctx, "app dialog").show(ctx, |ui| {
+        let id = match &dialog {
+            Dialog::Rename(..) => "rename dialog",
+            Dialog::Close(_) => "close dialog",
+            Dialog::Reload(_) => "reload dialog",
+            Dialog::Help(title) => *title,
+        };
+        let modal = modal(ctx, id).show(ctx, |ui| {
             width(ui, 430.);
             match &mut dialog {
                 Dialog::Rename(id, name, first) => {
@@ -220,8 +237,7 @@ impl App {
                     }
                     ui.add_space(14.);
                     let enabled = error.is_none() && next != original;
-                    let (submit, cancel) = ui
-                        .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (submit, cancel) = actions(ui, |ui| {
                             let cancel = outline(ui, "Cancel");
                             let rename = primary(ui, "Rename", enabled, false);
                             (rename, cancel)
@@ -247,8 +263,7 @@ impl App {
                         );
                     }
                     ui.add_space(14.);
-                    let (discard, cancel) = ui
-                        .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (discard, cancel) = actions(ui, |ui| {
                             let discard = primary(
                                 ui,
                                 if closing { "Discard and close" } else { "Discard and reload" },
@@ -294,7 +309,7 @@ impl App {
                             _ => self.update_panel(ui),
                         });
                     ui.add_space(14.);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    actions(ui, |ui| {
                         let done = outline(ui, "Close");
                         match *title {
                             "About" if outline(ui, "Open Source Credits") => *title = "Open Source Credits",

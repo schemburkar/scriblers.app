@@ -53,7 +53,11 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Scriblers",
         options,
-        Box::new(move |cc| Ok(Box::new(App::new(cc.egui_ctx.clone(), inbox)))),
+        Box::new(move |cc| {
+            #[cfg(windows)]
+            appearance::enable_shadow(cc);
+            Ok(Box::new(App::new(cc.egui_ctx.clone(), inbox)))
+        }),
     )
 }
 
@@ -223,7 +227,7 @@ fn picker() -> rfd::FileDialog {
 }
 
 impl App {
-    fn new(ctx: egui::Context, inbox: mpsc::Receiver<Vec<PathBuf>>) -> Self {
+    fn configure_fonts(ctx: &egui::Context) {
         #[cfg(windows)]
         if let Some(windows) = std::env::var_os("WINDIR") {
             let mut fonts = egui::FontDefinitions::default();
@@ -264,6 +268,12 @@ impl App {
             }
             ctx.set_fonts(fonts);
         }
+        #[cfg(not(windows))]
+        let _ = ctx;
+    }
+
+    fn new(ctx: egui::Context, inbox: mpsc::Receiver<Vec<PathBuf>>) -> Self {
+        Self::configure_fonts(&ctx);
         appearance::configure(&ctx);
         let app = Self::empty(ctx, inbox);
         app.worker(|| Event::Restored(storage::restore()));
@@ -836,6 +846,71 @@ mod integration {
         let e = &a.tab(id).unwrap().editor;
         assert_eq!((e.anchor, e.cursor), (7, 12));
     }
+    #[test]
+    fn wrapped_rows_leave_room_for_the_caret_across_zoom_and_dpi() {
+        let mut a = app();
+        App::configure_fonts(&a.ctx);
+        a.wrap = true;
+        frame(&mut a, vec![Input::Text("W".repeat(800))]);
+        for scale in [1., 1.25, 1.5] {
+            for zoom in [85., 100., 110., 125., 150., 200.] {
+                a.zoom = zoom;
+                let mut input = RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1003., 600.),
+                    )),
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(scale);
+                let output = a.ctx.clone().run(input, |ctx| a.draw(ctx));
+                let mut rows = 0;
+                for shape in output.shapes {
+                    if let egui::Shape::Text(t) = shape.shape
+                        && t.galley.text().starts_with("WWW")
+                    {
+                        rows += 1;
+                        let remaining = shape.clip_rect.right() - t.pos.x - t.galley.size().x;
+                        assert!(
+                            remaining >= 1.,
+                            "zoom {zoom}, scale {scale}, remaining {remaining}"
+                        );
+                    }
+                }
+                assert!(rows > 1);
+            }
+        }
+    }
+
+    #[test]
+    fn credits_does_not_stretch_rename() {
+        let mut a = app();
+        let height = |a: &mut App, title| {
+            for _ in 0..4 {
+                frame(a, vec![]);
+            }
+            egui::AreaState::load(&a.ctx, egui::Id::new(title))
+                .unwrap()
+                .size
+                .unwrap()
+                .y
+        };
+        a.dialog = Some(Dialog::Help("Open Source Credits"));
+        let credits = height(&mut a, "Open Source Credits");
+        a.dialog = None;
+        frame(&mut a, vec![]);
+        a.action(Action::Rename(a.selected));
+        let rename = height(&mut a, "rename dialog");
+        assert!(
+            rename < 240. && rename < credits,
+            "credits {credits}, rename {rename}"
+        );
+    }
+
     #[test]
     fn rename_selects_the_name_and_keeps_text_in_the_editor_intact() {
         let mut a = app();

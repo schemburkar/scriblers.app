@@ -999,18 +999,25 @@ impl Editor {
         let available = ui.available_size().max(egui::vec2(1.0, 1.0));
         let (_, outer) = ui.allocate_space(available);
         let font = FontId::monospace(font_size.max(1.0));
+        let scale = ui.ctx().pixels_per_point();
+        let snap = |points: f32| (points * scale).round().max(1.) / scale;
         let (cell, row_height) = ui.fonts(|fonts| {
             (
-                fonts.glyph_width(&font, 'M').max(1.0),
-                (fonts.row_height(&font) + 2.0)
-                    .max(font_size * 1.40)
-                    .round(),
+                snap(fonts.glyph_width(&font, 'M')),
+                snap((fonts.row_height(&font) + 2.0).max(font_size * 1.40)),
             )
         });
         let mut viewport = Rect::from_min_max(outer.min + egui::vec2(PAD, PAD), outer.max);
         viewport.max.x = (viewport.max.x - SCROLLBAR - PAD).max(viewport.min.x + 1.0);
         viewport.max.y = (viewport.max.y - PAD).max(viewport.min.y + 1.0);
-        let columns = ((viewport.width() / cell).floor() as usize).max(1);
+        // Leave room for the end-of-row caret, pixel snapping and glyph overhang.
+        let wrap_width = viewport.width()
+            - if self.word_wrap {
+                2.0 + 1.0 / scale
+            } else {
+                0.
+            };
+        let columns = ((wrap_width / cell).floor() as usize).max(1);
         self.sync_layout(columns, ui.ctx());
         let widest = if self.word_wrap {
             self.x = 0.0;
@@ -1366,6 +1373,11 @@ impl Editor {
         let ctx = ui.ctx();
         let accessible = ctx.accesskit_node_builder(response.id, |_| ()).is_some();
         self.accessible_rows.clear();
+        let scale = ctx.pixels_per_point();
+        let snap = |v: f32| (v * scale).round() / scale;
+        let height = ui.fonts(|fonts| fonts.row_height(font));
+        let text_top = |top: f32| snap(top + (row_height - height) * 0.5);
+        let mut caret_pos = Pos2::new(snap(screen_x(caret.1)), text_top(screen_y(caret.0)));
         for row in first_row..last_row {
             let (line, start, end) = self.row_span(row);
             let top = screen_y(row);
@@ -1376,6 +1388,34 @@ impl Editor {
                 && end < selection.end
                 && line_end > end
                 && content_len(self.text.line(line)) + self.text.line_to_char(line) == end;
+            let from = start
+                + cells
+                    .offset(first_col.saturating_sub(TAB_WIDTH))
+                    .min(row_len);
+            let to = start
+                + cells
+                    .offset(last_col.saturating_add(TAB_WIDTH))
+                    .min(row_len);
+            // Use the painted run for glyph boundaries, including expanded tabs and fallback fonts.
+            let base = cells.column(from - start);
+            let origin = Pos2::new(snap(screen_x(base)), text_top(top));
+            let text = self.text.slice(from..to).to_string();
+            let galley = (from < to).then(|| {
+                painter.layout_no_wrap(cells.render(&text, from - start), font.clone(), text_color)
+            });
+            let run = galley.as_ref().and_then(|g| g.rows.first());
+            let screen_x = |col: usize| {
+                if let Some(run) = run
+                    && (base..=base + run.glyphs.len()).contains(&col)
+                {
+                    origin.x + run.pos.x + run.x_offset(col - base)
+                } else {
+                    snap(screen_x(col))
+                }
+            };
+            if row == caret.0 {
+                caret_pos.x = snap(screen_x(caret.1));
+            }
             let left = cells
                 .column(selection.start.saturating_sub(start))
                 .max(first_col);
@@ -1391,14 +1431,6 @@ impl Editor {
                     selected,
                 );
             }
-            let from = start
-                + cells
-                    .offset(first_col.saturating_sub(TAB_WIDTH))
-                    .min(row_len);
-            let to = start
-                + cells
-                    .offset(last_col.saturating_add(TAB_WIDTH))
-                    .min(row_len);
             if accessible {
                 // Bound the UI Automation tree to visible text, including the caret on empty rows.
                 let run_id = response.id.with(("text", row));
@@ -1432,7 +1464,8 @@ impl Editor {
                         if i >= end {
                             0.
                         } else {
-                            (cells.column(i - start + 1) - cells.column(i - start)) as f32 * cell
+                            screen_x(cells.column(i - start + 1))
+                                - screen_x(cells.column(i - start))
                         }
                     })
                     .collect();
@@ -1456,17 +1489,13 @@ impl Editor {
                 self.accessible_rows
                     .push((run_id.value().into(), from..limit));
             }
-            if from < to {
-                let text = self.text.slice(from..to).to_string();
-                let display = cells.render(&text, from - start);
-                painter.text(
-                    Pos2::new(screen_x(cells.column(from - start)), top),
-                    Align2::LEFT_TOP,
-                    display,
-                    font.clone(),
-                    text_color,
-                );
-                if self.spell {
+            if let Some(galley) = &galley {
+                painter.galley(origin, galley.clone(), text_color);
+                if self.spell
+                    && let Some(run) = run
+                    && let Some(first) = run.glyphs.first()
+                {
+                    let baseline = origin.y + run.pos.y + first.pos.y;
                     for misspelling in crate::spell::check(&text) {
                         if (misspelling.start == 0
                             && from > self.text.line_to_char(line)
@@ -1479,7 +1508,7 @@ impl Editor {
                         }
                         let x = screen_x(cells.column(from - start + misspelling.start));
                         let end = screen_x(cells.column(from - start + misspelling.end));
-                        let y = top + row_height - 1.0;
+                        let y = snap(baseline + (font.size * 0.2).clamp(2.5, 5.));
                         let mut points = Vec::new();
                         let mut point = x;
                         while point < end {
@@ -1516,9 +1545,7 @@ impl Editor {
             });
         }
         if response.has_focus() {
-            let x = screen_x(caret.1);
-            let y = screen_y(caret.0);
-            let caret_rect = Rect::from_min_size(Pos2::new(x, y), egui::vec2(1.0, row_height));
+            let caret_rect = Rect::from_min_size(caret_pos, egui::vec2(1.0, height));
             ui.output_mut(|output| {
                 output.ime = Some(egui::output::IMEOutput {
                     rect: viewport,

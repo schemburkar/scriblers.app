@@ -2690,6 +2690,7 @@ dependencies = [
  "directories",
  "eframe",
  "minisign-verify",
+ "raw-window-handle",
  "regex",
  "rfd",
  "ropey",
@@ -2701,6 +2702,7 @@ dependencies = [
  "unicode-segmentation",
  "ureq",
  "windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

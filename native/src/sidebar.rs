@@ -416,7 +416,12 @@ impl Sidebar {
             GroupEdit::Existing(id) => self.groups().find(|group| group.id == *id),
             GroupEdit::New(_) => None,
         };
-        let modal = dialogs::modal(ctx, "sidebar group dialog").show(ctx, |ui| {
+        let id = if original.is_some() {
+            "edit group dialog"
+        } else {
+            "new group dialog"
+        };
+        let modal = dialogs::modal(ctx, id).show(ctx, |ui| {
             dialogs::width(ui, 430.);
             let editing = original.is_some();
             let close = dialogs::header(ui, if editing { "Edit Group" } else { "New Group" });
@@ -441,7 +446,7 @@ impl Sidebar {
             let can_submit = !trimmed.is_empty()
                 && original
                     .is_none_or(|group| group.name != trimmed || group.color != dialog.color);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            dialogs::actions(ui, |ui| {
                 let submit = dialogs::primary(
                     ui,
                     if editing { "Save" } else { "Create" },

@@ -223,11 +223,47 @@ pub fn drag_area(ui: &mut Ui) {
     }
 }
 
+#[cfg(windows)]
+pub fn enable_shadow(cc: &eframe::CreationContext<'_>) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::{Graphics::Dwm::DwmExtendFrameIntoClientArea, UI::Controls::MARGINS};
+    if let Ok(handle) = cc.window_handle()
+        && let RawWindowHandle::Win32(window) = handle.as_raw()
+    {
+        let margins = MARGINS {
+            cxLeftWidth: 1,
+            cxRightWidth: 1,
+            cyTopHeight: 1,
+            cyBottomHeight: 1,
+        };
+        // The creation context keeps this HWND alive for the synchronous DWM call.
+        unsafe {
+            DwmExtendFrameIntoClientArea(window.hwnd.get() as *mut _, &margins);
+        }
+    }
+}
+
 pub fn resize(ctx: &egui::Context) {
     use ResizeDirection::*;
     if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
         return;
     }
+    // Keep the compact window distinct even when Windows shadows are disabled.
+    let edge_color = egui::Color32::from_gray(if ctx.style().visuals.dark_mode {
+        100
+    } else {
+        148
+    });
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("window outline"),
+    ))
+    .rect_stroke(
+        ctx.screen_rect(),
+        0.,
+        egui::Stroke::new(1. / ctx.pixels_per_point(), edge_color),
+        egui::StrokeKind::Inside,
+    );
     let Some(mouse) = ctx.pointer_hover_pos() else {
         return;
     };
