@@ -1,0 +1,905 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod editor;
+mod instance;
+mod search;
+mod sidebar;
+mod spell;
+mod storage;
+mod ui;
+mod updates;
+
+use editor::Editor;
+use eframe::egui::{self, ViewportCommand};
+use ropey::Rope;
+use sidebar::{Action, Sidebar, TabInfo};
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+use storage::{FileStamp, Record, Session};
+
+fn main() -> eframe::Result {
+    let files = std::env::args_os()
+        .skip(1)
+        .filter_map(|s| std::path::absolute(s).ok())
+        .collect();
+    let (_lock, inbox) = match instance::start(files) {
+        Ok(Some(pair)) => pair,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            rfd::MessageDialog::new()
+                .set_title("Scriblers")
+                .set_description(e)
+                .show();
+            return Ok(());
+        }
+    };
+    let icon =
+        eframe::icon_data::from_png_bytes(include_bytes!("../../public/Square71x71Logo.png"))
+            .unwrap();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280., 800.])
+            .with_min_inner_size([540., 330.])
+            .with_icon(icon),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Scriblers",
+        options,
+        Box::new(move |cc| Ok(Box::new(App::new(cc.egui_ctx.clone(), inbox)))),
+    )
+}
+
+struct Tab {
+    meta: Record,
+    editor: Editor,
+    saved: Option<u64>,
+    loading: bool,
+    saving: bool,
+    save_when_loaded: Option<bool>,
+    jump: Option<(usize, usize, String)>,
+}
+impl Tab {
+    fn new(mut meta: Record) -> Self {
+        let mut editor = Editor::new(std::mem::take(&mut meta.text));
+        if !meta.unloaded {
+            editor.cursor = meta.cursor.min(editor.text.len_chars());
+            editor.anchor = meta.anchor.min(editor.text.len_chars());
+            editor.reveal_cursor();
+        }
+        let saved = (!meta.dirty).then_some(editor.revision);
+        Self {
+            meta,
+            editor,
+            saved,
+            loading: false,
+            saving: false,
+            save_when_loaded: None,
+            jump: None,
+        }
+    }
+    fn dirty(&self) -> bool {
+        self.saved != Some(self.editor.revision)
+    }
+    fn record(&self) -> Record {
+        let mut r = self.meta.clone();
+        if !r.unloaded {
+            r.text = self.editor.text.clone();
+            r.cursor = self.editor.cursor;
+            r.anchor = self.editor.anchor;
+            r.revision = self.editor.revision;
+            r.dirty = self.dirty();
+        }
+        r
+    }
+    fn jump(&mut self) {
+        if let Some((a, b, matched)) = self.jump.take()
+            && b <= self.editor.text.len_chars()
+            && self.editor.text.slice(a..b) == matched.as_str()
+        {
+            self.editor.anchor = a;
+            self.editor.cursor = b;
+            self.editor.reveal_cursor();
+        }
+    }
+}
+
+enum Event {
+    Update(Result<updates::State, String>),
+    Restored(Result<Session, String>),
+    Loaded(u64, Result<(Rope, FileStamp), String>),
+    Saved(u64, u64, PathBuf, Result<FileStamp, String>),
+    Persisted(Result<(), String>),
+}
+enum Dialog {
+    Rename(u64, String, bool),
+    Close(u64),
+    Reload(u64),
+    Help(&'static str),
+}
+struct App {
+    ctx: egui::Context,
+    tx: mpsc::Sender<Event>,
+    rx: mpsc::Receiver<Event>,
+    inbox: mpsc::Receiver<Vec<PathBuf>>,
+    tabs: Vec<Tab>,
+    selected: u64,
+    next: u64,
+    sidebar: Sidebar,
+    search: search::Search,
+    zoom: f32,
+    dark: Option<bool>,
+    wrap: bool,
+    spell: bool,
+    restoring: bool,
+    restore_failed: bool,
+    persisting: bool,
+    due: Option<Instant>,
+    quitting: bool,
+    closed: bool,
+    update: updates::State,
+    check_at: Option<Instant>,
+    install: bool,
+    dialog: Option<Dialog>,
+    error: Option<String>,
+    switch: Option<(Instant, u64)>,
+}
+
+fn filename(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+fn safe_name(name: &str) -> String {
+    let name = name.trim_end_matches([' ', '.']);
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("LPT") || stem.starts_with("COM"))
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+    if device {
+        format!("_{name}")
+    } else if name.is_empty() {
+        "Untitled".into()
+    } else {
+        name.replace(char::is_control, "_")
+    }
+}
+fn picker() -> rfd::FileDialog {
+    let filters = [
+        ("Text & Markdown", "txt md mdown markdown rtf"),
+        ("Data Files", "json xml xaml csv tsv"),
+        ("Web Files", "htm html svg css scss sass less"),
+        (
+            "Source Code",
+            "cs tsx jsx js mjs ts c cpp h hpp java py php rb go rs sql",
+        ),
+        (
+            "Configuration",
+            "local env config conf ini yml yaml toml cfg properties",
+        ),
+        ("Scripts", "ps1 sh bat cmd bash zsh"),
+        ("Logs & Subtitles", "log nfo srt vtt"),
+        ("Other", "vcf asc reg"),
+    ];
+    let all = filters
+        .iter()
+        .flat_map(|(_, s)| s.split_whitespace())
+        .collect::<Vec<_>>();
+    let mut dialog = rfd::FileDialog::new().add_filter("All Supported Files", &all);
+    for (name, list) in filters {
+        dialog = dialog.add_filter(name, &list.split_whitespace().collect::<Vec<_>>());
+    }
+    dialog.add_filter("Any File", &["*"])
+}
+
+impl App {
+    fn new(ctx: egui::Context, inbox: mpsc::Receiver<Vec<PathBuf>>) -> Self {
+        #[cfg(windows)]
+        if let Some(windows) = std::env::var_os("WINDIR") {
+            let mut fonts = egui::FontDefinitions::default();
+            let dir = PathBuf::from(windows).join("Fonts");
+            for name in [
+                "Nirmala.ttf",
+                "msyh.ttc",
+                "malgun.ttf",
+                "meiryo.ttc",
+                "seguisym.ttf",
+            ] {
+                if let Ok(bytes) = std::fs::read(dir.join(name)) {
+                    fonts
+                        .font_data
+                        .insert(name.into(), egui::FontData::from_owned(bytes).into());
+                    for family in fonts.families.values_mut() {
+                        family.push(name.into())
+                    }
+                }
+            }
+            ctx.set_fonts(fonts);
+        }
+        ctx.all_styles_mut(|style| {
+            style
+                .text_styles
+                .insert(egui::TextStyle::Small, egui::FontId::proportional(12.));
+            style
+                .text_styles
+                .insert(egui::TextStyle::Body, egui::FontId::proportional(14.));
+            style.visuals.override_text_color = Some(if style.visuals.dark_mode {
+                egui::Color32::from_gray(222)
+            } else {
+                egui::Color32::from_gray(36)
+            });
+        });
+        let app = Self::empty(ctx, inbox);
+        app.worker(|| Event::Restored(storage::restore()));
+        app
+    }
+    fn empty(ctx: egui::Context, inbox: mpsc::Receiver<Vec<PathBuf>>) -> Self {
+        let (tx, rx) = mpsc::channel();
+
+        Self {
+            ctx,
+            tx,
+            rx,
+            inbox,
+            tabs: vec![],
+            selected: 0,
+            next: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_micros() as u64,
+            sidebar: Sidebar::new(serde_json::Value::Null),
+            search: Default::default(),
+            zoom: 100.,
+            dark: None,
+            wrap: false,
+            spell: cfg!(windows),
+            restoring: true,
+            restore_failed: false,
+            persisting: false,
+            due: None,
+            quitting: false,
+            closed: false,
+            update: updates::State::Idle,
+            install: false,
+            check_at: if cfg!(all(windows, target_arch = "x86_64"))
+                && std::env::var_os("SCRIBLERS_NATIVE_HOME").is_none()
+            {
+                Some(Instant::now() + Duration::from_secs(5))
+            } else {
+                None
+            },
+            dialog: None,
+            error: None,
+            switch: None,
+        }
+    }
+    fn worker(&self, job: impl FnOnce() -> Event + Send + 'static) {
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(job());
+            ctx.request_repaint();
+        });
+    }
+    fn tab(&mut self, id: u64) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|t| t.meta.id == id)
+    }
+    fn info(&self) -> Vec<TabInfo> {
+        self.tabs
+            .iter()
+            .map(|t| TabInfo {
+                id: t.meta.id,
+                name: t.meta.name.clone(),
+                path: t.meta.path.as_ref().map(|p| p.display().to_string()),
+                dirty: t.dirty(),
+            })
+            .collect()
+    }
+    fn changed(&mut self) {
+        self.due
+            .get_or_insert(Instant::now() + Duration::from_millis(500));
+        self.ctx.request_repaint_after(Duration::from_millis(510));
+    }
+    fn snapshot(&mut self) -> Session {
+        self.sidebar.sync(&self.info());
+        Session {
+            tabs: self.tabs.iter().map(Tab::record).collect(),
+            selected: self.selected,
+            sidebar: self.sidebar.value(),
+            dark: self.dark,
+            reopen: true,
+            zoom: self.zoom,
+            wrap: self.wrap,
+            spell: Some(self.spell),
+            handles: Some(self.sidebar.show_drag_handles),
+        }
+    }
+    fn flush(&mut self) {
+        if self.restoring || self.restore_failed || self.persisting || self.closed {
+            return;
+        }
+        if self.quitting && self.tabs.iter().any(|t| t.saving) {
+            return;
+        }
+        if self.quitting || self.due.is_some_and(|d| Instant::now() >= d) {
+            self.due = None;
+            self.persisting = true;
+            let s = self.snapshot();
+            self.worker(move || Event::Persisted(storage::persist(&s)));
+        }
+    }
+    fn restore(&mut self, s: Session) {
+        self.restoring = false;
+        self.sidebar = Sidebar::new(s.sidebar);
+        self.sidebar.show_drag_handles = s.handles.unwrap_or(true);
+        self.dark = s.dark;
+        if let Some(dark) = s.dark {
+            self.theme(dark)
+        }
+        self.wrap = s.wrap;
+        self.spell = cfg!(windows) && s.spell.unwrap_or(true);
+        if (5.0..=300.).contains(&s.zoom) {
+            self.zoom = s.zoom;
+        }
+        for record in s.tabs {
+            self.next = self.next.max(record.id);
+            self.tabs.push(Tab::new(record));
+        }
+        self.sidebar.sync(&self.info());
+        if self.tabs.is_empty() {
+            self.add(Record::default())
+        } else {
+            let id = if self.tab(s.selected).is_some() {
+                s.selected
+            } else {
+                self.tabs[0].meta.id
+            };
+            self.select(id);
+        }
+    }
+    fn event(&mut self, event: Event) {
+        match event {
+            Event::Update(result) => {
+                self.update = result.unwrap_or_else(updates::State::Failed);
+            }
+            Event::Restored(Ok(s)) => self.restore(s),
+            Event::Restored(Err(e)) => {
+                self.restoring = false;
+                self.restore_failed = true;
+                self.error = Some(format!(
+                    "Could not restore drafts. The profile has been left untouched. {e}"
+                ));
+            }
+            Event::Persisted(result) => {
+                self.persisting = false;
+                if let Err(e) = result {
+                    self.install = false;
+                    self.error = Some(format!("Could not save drafts. {e}"));
+                    self.quitting = false;
+                } else if self.quitting && self.due.is_none() && !self.tabs.iter().any(|t| t.saving)
+                {
+                    if self.install
+                        && let updates::State::Ready(path) = &self.update
+                        && let Err(e) = std::process::Command::new(path).arg("/UPDATE").spawn()
+                    {
+                        self.update = updates::State::Failed(e.to_string());
+                        self.quitting = false;
+                        self.error = Some(e.to_string());
+                        return;
+                    }
+                    self.closed = true;
+                    self.ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+            }
+            Event::Loaded(id, result) => {
+                let active = id == self.selected;
+                let Some(t) = self.tab(id) else { return };
+                t.loading = false;
+                let pending_save = t.save_when_loaded.take();
+                match result {
+                    Ok((text, stamp)) => {
+                        let mut r = t.record();
+                        r.text = text;
+                        r.unloaded = false;
+                        r.stamp = Some(stamp);
+                        r.warning = None;
+                        r.dirty = false;
+                        let jump = t.jump.take();
+                        *t = Tab::new(r);
+                        t.jump = jump;
+                        t.jump();
+                        if active {
+                            t.editor.request_focus();
+                        }
+                        if let Some(as_new) = pending_save
+                            && !self.quitting
+                        {
+                            self.save(id, as_new);
+                        }
+                    }
+                    Err(e) => {
+                        if t.meta.unloaded {
+                            t.meta.warning = Some(e.clone());
+                        }
+                        self.error = Some(e);
+                    }
+                }
+                self.changed();
+            }
+            Event::Saved(id, revision, path, result) => {
+                let Some(t) = self.tab(id) else { return };
+                t.saving = false;
+                match result {
+                    Ok(stamp) => {
+                        t.meta.name = filename(&path);
+                        t.meta.path = Some(path);
+                        t.meta.stamp = Some(stamp);
+                        t.saved = Some(revision);
+                        self.changed();
+                        self.search.refresh();
+                    }
+                    Err(e) => {
+                        self.install = false;
+                        self.error = Some(e);
+                        self.quitting = false;
+                    }
+                }
+            }
+        }
+    }
+    fn add(&mut self, mut r: Record) {
+        self.next += 1;
+        r.id = self.next;
+        if r.name.is_empty() {
+            r.name = "Untitled".into()
+        }
+        self.tabs.push(Tab::new(r));
+        self.select(self.next);
+        self.search.refresh();
+    }
+    fn select(&mut self, id: u64) {
+        let Some(t) = self.tab(id) else { return };
+        t.editor.request_focus();
+        let load = t.meta.unloaded && t.meta.warning.is_none();
+        self.selected = id;
+        if load {
+            self.load(id)
+        }
+        self.changed();
+    }
+    fn load(&mut self, id: u64) {
+        let Some(t) = self.tab(id) else { return };
+        let Some(p) = t.meta.path.clone() else { return };
+        if t.loading || t.saving {
+            return;
+        }
+        t.loading = true;
+        self.worker(move || Event::Loaded(id, storage::load_stamped(&p)));
+    }
+    fn open(&mut self, path: PathBuf) {
+        self.add(Record {
+            name: filename(&path),
+            path: Some(path),
+            unloaded: true,
+            ..Default::default()
+        });
+    }
+    fn save(&mut self, id: u64, as_new: bool) {
+        let Some(t) = self.tab(id) else { return };
+        if t.meta.unloaded {
+            t.save_when_loaded = Some(as_new);
+            self.load(id);
+            return;
+        }
+        if t.loading || t.saving {
+            return;
+        }
+        let path = if !as_new && let Some(path) = &t.meta.path {
+            path.clone()
+        } else {
+            let name = t
+                .meta
+                .name
+                .replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "_");
+            let name = safe_name(&name);
+            let Some(p) = picker()
+                .set_file_name(name.trim_end_matches([' ', '.']))
+                .save_file()
+            else {
+                return;
+            };
+            p
+        };
+        let same = t.meta.path.as_ref() == Some(&path);
+        let stamp = t.meta.stamp;
+        let text = t.editor.text.clone();
+        let rev = t.editor.revision;
+        t.editor.end_typing_group();
+        t.saving = true;
+        self.worker(move || {
+            let expected = if same {
+                Ok(stamp)
+            } else {
+                storage::stamp(&path)
+            };
+            let result =
+                expected.and_then(|expected| storage::save_checked(&path, &text, expected));
+            Event::Saved(id, rev, path, result)
+        });
+    }
+    fn close(&mut self, id: u64) {
+        self.sidebar.sync(&self.info());
+        let order = self.sidebar.ordered_ids();
+        let i = order.iter().position(|&n| n == id).unwrap_or_default();
+        self.tabs.retain(|t| t.meta.id != id);
+        if self.tabs.is_empty() {
+            self.add(Record::default())
+        } else if self.selected == id {
+            self.select(
+                order
+                    .get(i + 1)
+                    .copied()
+                    .unwrap_or(order[i.saturating_sub(1)]),
+            )
+        }
+        self.search.refresh();
+        self.changed();
+    }
+    fn rename(&mut self, id: u64, name: &str) -> Result<(), String> {
+        let Some(t) = self.tab(id) else { return Ok(()) };
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Enter a name.".into());
+        }
+        if let Some(old) = t.meta.path.clone() {
+            if Path::new(name).file_name() != Some(name.as_ref()) || name.contains(['/', '\\', ':'])
+            {
+                return Err("Enter a single filename.".into());
+            }
+            let new = old.with_file_name(name);
+            if new == old {
+                return Ok(());
+            }
+            if new.try_exists().map_err(|e| e.to_string())? {
+                return Err("A file with that name exists.".into());
+            }
+            if self
+                .tabs
+                .iter()
+                .any(|t| t.meta.path.as_ref() == Some(&old) && (t.saving || t.loading))
+            {
+                return Err("Wait for file operations to finish.".into());
+            }
+            let before = storage::stamp(&old)?;
+            std::fs::rename(&old, &new).map_err(|e| e.to_string())?;
+            let after = storage::stamp(&new).ok().flatten();
+            for t in &mut self.tabs {
+                if t.meta.path.as_ref() == Some(&old) {
+                    if t.meta.stamp == before {
+                        t.meta.stamp = after;
+                    }
+                    t.meta.path = Some(new.clone());
+                    t.meta.name = name.into();
+                }
+            }
+        } else {
+            t.meta.name = name.into();
+        }
+        self.changed();
+        self.search.refresh();
+        Ok(())
+    }
+    fn theme(&mut self, dark: bool) {
+        self.dark = Some(dark);
+        self.ctx.set_theme(if dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        });
+        self.changed();
+    }
+    fn action(&mut self, a: Action) {
+        use Action::*;
+        match a {
+            New => self.add(Record::default()),
+            NewInGroup(group) => {
+                self.add(Record::default());
+                self.sidebar.insert_in_group(&group, self.selected);
+            }
+            Open => {
+                if let Some(files) = picker().pick_files() {
+                    for p in files {
+                        self.open(p)
+                    }
+                }
+            }
+            ToggleTheme => self.theme(!self.ctx.style().visuals.dark_mode),
+            Select(id) => self.select(id),
+            Save(id) => self.save(id, false),
+            SaveAs(id) => self.save(id, true),
+            Close(id) => {
+                if let Some(t) = self.tab(id)
+                    && !t.saving
+                {
+                    if t.dirty() {
+                        self.dialog = Some(Dialog::Close(id))
+                    } else {
+                        self.close(id)
+                    }
+                }
+            }
+            Reload(id) => {
+                if let Some(t) = self.tab(id) {
+                    if t.dirty() {
+                        self.dialog = Some(Dialog::Reload(id))
+                    } else {
+                        self.load(id)
+                    }
+                }
+            }
+            Duplicate(id) => {
+                if let Some(t) = self.tab(id) {
+                    let record = t.record();
+                    self.add(record)
+                }
+            }
+            Rename(id) => {
+                if let Some(t) = self.tab(id) {
+                    self.dialog = Some(Dialog::Rename(id, t.meta.name.clone(), true))
+                }
+            }
+            CopyName(id) | CopyPath(id) => {
+                if let Some(t) = self.tab(id) {
+                    let s = if matches!(a, CopyName(_)) {
+                        t.meta.name.clone()
+                    } else {
+                        t.meta
+                            .path
+                            .as_ref()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default()
+                    };
+                    self.ctx.copy_text(s);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod integration {
+    use super::*;
+    use egui::{Event as Input, Key, Modifiers, RawInput};
+    fn app() -> App {
+        let mut a = App::empty(egui::Context::default(), mpsc::channel().1);
+        a.check_at = None;
+        a.persisting = true; // Frame tests never access a real user profile.
+        a.restore(Session {
+            spell: Some(false),
+            ..Default::default()
+        });
+        frame(&mut a, vec![]);
+        a
+    }
+    fn frame(a: &mut App, events: Vec<Input>) {
+        let modifiers = events
+            .iter()
+            .find_map(|e| {
+                if let Input::Key { modifiers, .. } = e {
+                    Some(*modifiers)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default();
+        draw(
+            a,
+            RawInput {
+                events,
+                modifiers,
+                ..Default::default()
+            },
+        );
+    }
+    fn draw(a: &mut App, mut input: RawInput) {
+        input.screen_rect = Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1100., 700.),
+        ));
+        let ctx = a.ctx.clone();
+        let _ = ctx.run(input, |ctx| a.draw(ctx));
+    }
+    fn key(key: Key) -> Input {
+        Input::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers {
+                command: true,
+                ctrl: true,
+                ..Default::default()
+            },
+        }
+    }
+    #[test]
+    fn click_search_result_title_selects_unloaded_match() {
+        let mut a = app();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("target.txt");
+        std::fs::write(&path, "first\r\nhello").unwrap();
+        a.add(Record {
+            name: "target.txt".into(),
+            path: Some(path),
+            unloaded: true,
+            ..Default::default()
+        });
+        let id = a.selected;
+        // Keep the tab dormant until the result is clicked.
+        let loaded = a.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        a.event(loaded);
+        let t = a.tab(id).unwrap();
+        t.meta.unloaded = true;
+        t.editor = Editor::new(Rope::new());
+        a.action(Action::New);
+        frame(&mut a, vec![]);
+        a.search.open();
+        frame(&mut a, vec![]);
+        frame(&mut a, vec![Input::Text("hello".into())]);
+        let mut target = None;
+        for _ in 0..100 {
+            let ctx = a.ctx.clone();
+            let output = ctx.run(
+                RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1100., 700.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| a.draw(ctx),
+            );
+            for shape in output.shapes {
+                if let egui::Shape::Text(text) = shape.shape
+                    && text.pos.x > 700.
+                    && text.galley.text() == "target.txt"
+                {
+                    target = Some(text.pos + egui::vec2(12., 6.));
+                }
+            }
+            if target.is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let pos = target.expect("search result title");
+        for pressed in [true, false] {
+            frame(
+                &mut a,
+                vec![
+                    Input::PointerMoved(pos),
+                    Input::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::default(),
+                    },
+                ],
+            );
+        }
+        assert_eq!(a.selected, id);
+        if a.tab(id).unwrap().loading {
+            let event = a.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            a.event(event);
+        }
+        let e = &a.tab(id).unwrap().editor;
+        assert_eq!((e.anchor, e.cursor), (7, 12));
+    }
+    #[test]
+    fn ctrl_tab_keeps_each_edit_history_and_selection() {
+        let mut a = app();
+        let first = a.selected;
+        frame(&mut a, vec![Input::Text("first".into())]);
+        frame(&mut a, vec![key(Key::A)]);
+        frame(&mut a, vec![key(Key::N)]);
+        let second = a.selected;
+        assert_ne!(first, second);
+        frame(&mut a, vec![Input::Text("second".into())]);
+        frame(&mut a, vec![key(Key::Tab)]);
+        frame(&mut a, vec![]);
+        assert_eq!(a.selected, first);
+        let e = &a.tab(first).unwrap().editor;
+        assert_eq!((e.anchor, e.cursor), (0, 5));
+        frame(&mut a, vec![key(Key::Z)]);
+        assert_eq!(a.tab(first).unwrap().editor.text.len_chars(), 0);
+        assert_eq!(a.tab(second).unwrap().editor.text, "second");
+        frame(&mut a, vec![key(Key::Y)]);
+        assert_eq!(a.tab(first).unwrap().editor.text, "first");
+        a.select(second);
+        frame(&mut a, vec![key(Key::Z)]);
+        assert_eq!(a.tab(second).unwrap().editor.text.len_chars(), 0);
+    }
+    #[test]
+    fn dropped_files_load_in_background_and_cannot_steal_focus() {
+        let mut a = app();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("drop.txt");
+        std::fs::write(&path, "hello").unwrap();
+        draw(
+            &mut a,
+            RawInput {
+                dropped_files: vec![egui::DroppedFile {
+                    path: Some(path),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+        let dropped = a.selected;
+        a.action(Action::New);
+        let active = a.selected;
+        let event = a.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        a.event(event);
+        assert_eq!(active, a.selected);
+        assert_eq!(a.tab(dropped).unwrap().editor.text, "hello");
+        a.select(dropped);
+        frame(&mut a, vec![Input::Text("write".into())]);
+        a.save(dropped, false);
+        frame(&mut a, vec![Input::Text("more".into())]);
+        if a.tab(dropped).unwrap().saving {
+            let event = a.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            a.event(event);
+        }
+        assert!(a.tab(dropped).unwrap().dirty());
+    }
+    #[test]
+    #[ignore = "explicit large-file benchmark"]
+    fn large_file() {
+        use std::io::Write;
+        let mut a = app();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.txt");
+        let block = "0123456789abcde\n".repeat(65536);
+        let mut file = std::fs::File::create(&path).unwrap();
+        for _ in 0..256 {
+            file.write_all(block.as_bytes()).unwrap();
+        }
+        drop(file);
+        let start = Instant::now();
+        a.open(path);
+        let id = a.selected;
+        a.action(Action::New);
+        let mut frames = 0;
+        let mut worst = Duration::ZERO;
+        while a.tab(id).unwrap().loading {
+            let before = Instant::now();
+            frame(&mut a, vec![]);
+            worst = worst.max(before.elapsed());
+            frames += 1;
+            assert!(start.elapsed() < Duration::from_secs(120));
+            thread::sleep(Duration::from_millis(4));
+        }
+        let loaded = start.elapsed();
+        a.select(id);
+        assert_eq!(
+            a.tab(id).unwrap().editor.text.len_bytes(),
+            256 * 1024 * 1024
+        );
+        let before = Instant::now();
+        frame(&mut a, vec![]);
+        eprintln!(
+            "256 MiB, 16,777,216 lines. Load {loaded:?}, {frames} other-tab frames, slowest {worst:?}, first active frame {:?}",
+            before.elapsed()
+        );
+    }
+}
