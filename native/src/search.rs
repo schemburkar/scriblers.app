@@ -14,6 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const DEBOUNCE: Duration = Duration::from_millis(180);
+
 #[derive(Clone)]
 pub struct Hit {
     pub id: u64,
@@ -100,6 +102,7 @@ pub struct Search {
     generation: Arc<AtomicUsize>,
     due: Option<Instant>,
     result: Option<mpsc::Receiver<Vec<Hit>>>,
+    ctx: Option<egui::Context>,
 }
 impl Search {
     pub fn open(&mut self) {
@@ -110,24 +113,37 @@ impl Search {
     pub fn refresh(&mut self) {
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.result = None;
-        self.due = (self.open && !self.query.trim().is_empty())
-            .then(|| Instant::now() + Duration::from_millis(180));
+        self.due = (self.open && !self.query.trim().is_empty()).then(|| Instant::now() + DEBOUNCE);
+        if self.due.is_some()
+            && let Some(ctx) = &self.ctx
+        {
+            ctx.request_repaint_after(DEBOUNCE);
+        }
     }
     pub fn show(&mut self, ctx: &egui::Context, tabs: impl FnOnce() -> Vec<Record>) -> Option<Hit> {
         let mut pick = None;
-        if self.due.is_some_and(|d| Instant::now() >= d) {
-            self.due = None;
-            let (tx, rx) = mpsc::channel();
-            self.result = Some(rx);
-            let g = self.generation.clone();
-            let n = g.load(Ordering::Relaxed);
-            let q = self.query.trim().to_owned();
-            let tabs = tabs();
-            let ctx = ctx.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(run(tabs, q, || g.load(Ordering::Relaxed) != n));
-                ctx.request_repaint();
-            });
+        self.ctx.get_or_insert_with(|| ctx.clone());
+        if let Some(due) = self.due {
+            if let Some(remaining) = due.checked_duration_since(Instant::now()) {
+                ctx.request_repaint_after(remaining);
+            } else {
+                self.due = None;
+                let (tx, rx) = mpsc::channel();
+                self.result = Some(rx);
+                let g = self.generation.clone();
+                let n = g.load(Ordering::Relaxed);
+                let q = self.query.trim().to_owned();
+                let tabs = tabs();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    if tx
+                        .send(run(tabs, q, || g.load(Ordering::Relaxed) != n))
+                        .is_ok()
+                    {
+                        ctx.request_repaint();
+                    }
+                });
+            }
         }
         if let Some(rx) = &self.result
             && let Ok(hits) = rx.try_recv()
@@ -219,7 +235,6 @@ impl Search {
                         }
                         ui.add_space(4.);
                         let label = if self.due.is_some() || self.result.is_some() {
-                            ctx.request_repaint_after(Duration::from_millis(65));
                             "Searching…".into()
                         } else if self.query.trim().is_empty() {
                             String::new()
@@ -343,6 +358,33 @@ fn hit_card(ui: &mut egui::Ui, h: &Hit) -> egui::Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_schedules_the_debounce_even_outside_the_panel() {
+        let ctx = egui::Context::default();
+        let (tx, rx) = mpsc::channel();
+        ctx.set_request_repaint_callback(move |repaint| {
+            let _ = tx.send(repaint.delay);
+        });
+        let mut search = Search {
+            open: true,
+            query: "first".into(),
+            ctx: Some(ctx),
+            ..Default::default()
+        };
+        search.refresh();
+        let delay = rx.try_recv().unwrap();
+        assert!(delay > Duration::from_millis(65) && delay <= DEBOUNCE);
+
+        let first_deadline = search.due.unwrap();
+        search.query = "latest".into();
+        search.refresh();
+        assert!(search.due.unwrap() >= first_deadline);
+        search.query.clear();
+        search.refresh();
+        assert!(search.due.is_none());
+    }
+
     #[test]
     fn crosses_chunk_boundary_and_preserves_unicode_offsets() {
         let text = Rope::from_str(&("🦀".repeat(65534) + "Δelta.[1]"));

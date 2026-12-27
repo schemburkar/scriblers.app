@@ -344,7 +344,14 @@ impl App {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.draw(ctx);
+        crate::profile::frame(ctx, || {
+            self.draw(ctx);
+            #[cfg(windows)]
+            if !self.requested_cjk && appearance::needs_cjk(ctx) {
+                self.requested_cjk = true;
+                appearance::load_cjk(ctx.clone());
+            }
+        });
     }
 }
 impl App {
@@ -393,7 +400,10 @@ impl App {
                 self.open(p)
             }
         }
-        self.sidebar.sync(&self.info());
+        if ctx.input(|i| i.viewport().minimized == Some(true)) {
+            self.flush();
+            return;
+        }
         if self.dialog.is_none() && !self.sidebar.dialog_open() {
             self.shortcuts(ctx)
         }
@@ -408,8 +418,8 @@ impl App {
                 });
             });
         }
-        let info = self.info();
-        let before = self.sidebar.value();
+        self.sync_sidebar();
+        let before = self.sidebar.revision();
         let panel = if self.sidebar.collapsed {
             egui::SidePanel::left("rail")
                 .exact_width(48.)
@@ -431,7 +441,9 @@ impl App {
                     .inner_margin(8)
                     .fill(appearance::panel_fill(ctx.style().visuals.dark_mode)),
             )
-            .show(ctx, |ui| self.sidebar.show(ui, &info, self.selected))
+            .show(ctx, |ui| {
+                self.sidebar.show(ui, &self.tab_info, self.selected)
+            })
             .inner
         {
             self.action(action)
@@ -507,7 +519,7 @@ impl App {
             t.editor.request_focus();
             ctx.request_repaint();
         }
-        if before != self.sidebar.value() {
+        if before != self.sidebar.revision() {
             self.changed()
         }
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {

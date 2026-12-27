@@ -354,6 +354,70 @@ pub fn state_color(ui: &Ui, state: &str) -> Color {
     }
 }
 thread_local! {static SEMIBOLD:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+// Look at visible labels, editor runs and menus only, never the full document.
+#[cfg(windows)]
+pub fn needs_cjk(ctx: &egui::Context) -> bool {
+    fn needs(shape: &egui::Shape) -> bool {
+        match shape {
+            egui::Shape::Text(t) => {
+                let s = t.galley.text();
+                !s.is_ascii()
+                    && s.chars().any(|c| {
+                        matches!(c as u32,
+                    0x1100..=0x11ff | 0x2e80..=0xa4cf | 0xa960..=0xa97f |
+                    0xac00..=0xd7ff | 0xf900..=0xfaff | 0xfe30..=0xfe4f |
+                    0xff00..=0xffef | 0x20000..=0x323af)
+                    })
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().any(needs),
+            _ => false,
+        }
+    }
+    let layers = ctx.memory(|mem| mem.layer_ids().collect::<Vec<_>>());
+    ctx.graphics(|graphics| {
+        layers
+            .into_iter()
+            .chain([egui::LayerId::background()])
+            .any(|layer| {
+                graphics
+                    .get(layer)
+                    .is_some_and(|list| list.all_entries().any(|s| needs(&s.shape)))
+            })
+    })
+}
+
+#[cfg(windows)]
+pub fn load_cjk(ctx: egui::Context) {
+    use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+    std::thread::spawn(move || {
+        let Some(root) = std::env::var_os("WINDIR") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(root).join("Fonts");
+        let mut families = vec![egui::FontFamily::Monospace, egui::FontFamily::Proportional];
+        if dir.join("seguisb.ttf").exists() {
+            families.push(egui::FontFamily::Name("Semibold".into()));
+        }
+        for name in ["msyh.ttc", "malgun.ttf", "meiryo.ttc"] {
+            if let Ok(bytes) = std::fs::read(dir.join(name)) {
+                ctx.add_font(FontInsert::new(
+                    name,
+                    egui::FontData::from_owned(bytes),
+                    families
+                        .iter()
+                        .cloned()
+                        .map(|family| InsertFontFamily {
+                            family,
+                            priority: FontPriority::Lowest,
+                        })
+                        .collect(),
+                ));
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
 #[cfg(windows)]
 pub fn install_semibold(fonts: &mut egui::FontDefinitions, bytes: Vec<u8>) {
     let mut family = fonts.families[&egui::FontFamily::Proportional].clone();

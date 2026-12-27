@@ -1,29 +1,42 @@
 use std::ops::Range;
+use std::sync::Arc;
+
+pub type Misspellings = Arc<[Range<usize>]>;
 
 #[cfg(not(windows))]
-pub fn check(_: &str) -> Vec<Range<usize>> {
-    vec![]
+pub fn check(_: &str, _: &eframe::egui::Context) -> Option<Misspellings> {
+    None
 }
 
 #[cfg(windows)]
 mod platform {
-    use super::Range;
-    use std::{cell::RefCell, collections::HashMap, sync::mpsc};
+    use super::{Misspellings, Range};
+    use eframe::egui::{Context, ViewportId};
+    use std::{
+        cell::RefCell,
+        collections::{HashMap, HashSet, VecDeque},
+        sync::mpsc,
+    };
     use windows::{
         Win32::{Globalization::*, System::Com::*},
         core::{HSTRING, PCWSTR, w},
     };
 
-    type Answer = (String, Vec<Range<usize>>);
+    const COMPLETED_LIMIT: usize = 2048;
+    const PENDING_LIMIT: usize = 128;
+    type Request = (String, Context, ViewportId);
+    type Answer = (String, Misspellings);
     struct Cache {
-        tx: mpsc::SyncSender<String>,
+        tx: mpsc::SyncSender<Request>,
         rx: mpsc::Receiver<Answer>,
-        entries: HashMap<String, Vec<Range<usize>>>,
+        entries: HashMap<String, Misspellings>,
+        pending: HashSet<String>,
+        order: VecDeque<String>,
     }
     thread_local! { static CACHE:RefCell<Cache>=RefCell::new(Cache::new()); }
     impl Cache {
         fn new() -> Self {
-            let (tx, work) = mpsc::sync_channel::<String>(128);
+            let (tx, work) = mpsc::sync_channel::<Request>(PENDING_LIMIT);
             let (done, rx) = mpsc::channel();
             std::thread::spawn(move || {
                 // All COM objects are created, used and released on this worker.
@@ -32,11 +45,12 @@ mod platform {
                         return;
                     }
                     if let Ok(checker) = create() {
-                        for text in work {
-                            let ranges = errors(&checker, &text).unwrap_or_default();
+                        for (text, ctx, viewport) in work {
+                            let ranges = errors(&checker, &text).unwrap_or_default().into();
                             if done.send((text, ranges)).is_err() {
                                 break;
                             }
+                            ctx.request_repaint_of(viewport);
                         }
                     }
                     CoUninitialize();
@@ -46,6 +60,8 @@ mod platform {
                 tx,
                 rx,
                 entries: HashMap::new(),
+                pending: HashSet::new(),
+                order: VecDeque::new(),
             }
         }
     }
@@ -109,24 +125,33 @@ mod platform {
             Ok(ranges)
         }
     }
-    pub fn check(text: &str) -> Vec<Range<usize>> {
+    pub fn check(text: &str, ctx: &Context) -> Option<Misspellings> {
         if text.trim().is_empty() || text.len() > 8192 {
-            return vec![];
+            return None;
         }
         CACHE.with_borrow_mut(|c| {
-            if c.entries.len() > 2048 {
-                c.entries.clear()
-            }
             for (key, value) in c.rx.try_iter() {
+                c.pending.remove(&key);
+                if c.order.len() == COMPLETED_LIMIT
+                    && let Some(oldest) = c.order.pop_front()
+                {
+                    c.entries.remove(&oldest);
+                }
+                c.order.push_back(key.clone());
                 c.entries.insert(key, value);
             }
             if let Some(value) = c.entries.get(text) {
-                return value.clone();
+                return Some(value.clone());
             }
-            if c.tx.try_send(text.to_owned()).is_ok() {
-                c.entries.insert(text.to_owned(), vec![]);
+            if c.pending.len() < PENDING_LIMIT
+                && !c.pending.contains(text)
+                && c.tx
+                    .try_send((text.to_owned(), ctx.clone(), ctx.viewport_id()))
+                    .is_ok()
+            {
+                c.pending.insert(text.to_owned());
             }
-            vec![]
+            None
         })
     }
 }

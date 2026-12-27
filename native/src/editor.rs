@@ -1,7 +1,9 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -16,6 +18,8 @@ const SCROLLBAR: f32 = 14.0;
 const PAD: f32 = 8.0;
 const SOFT_WRAP_LIMIT: usize = 4096;
 const TAB_WIDTH: usize = 4;
+const PAINT_CACHE_ROWS: usize = 128;
+const PAINT_CACHE_CHARS: usize = 1024;
 const INLINE_LAYOUT_LIMIT: usize = 128 * 1024;
 static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
 
@@ -63,8 +67,109 @@ pub struct Editor {
     selecting: bool,
     scroll_grab: Option<(bool, f32)>,
     preedit: String,
-    blink_start: Instant,
+    paint_cache: PaintCache,
     crlf: bool,
+}
+
+type FontAtlas = egui::epaint::mutex::Mutex<egui::epaint::TextureAtlas>;
+
+#[derive(Default)]
+struct PaintCache {
+    style: Option<(u64, FontId, Color32, Weak<FontAtlas>)>,
+    rows: HashMap<usize, PaintedRow>,
+}
+
+impl PaintCache {
+    fn prepare(&mut self, revision: u64, font: &FontId, color: Color32, atlas: &Arc<FontAtlas>) {
+        let atlas = Arc::downgrade(atlas);
+        if self.style.as_ref().is_some_and(
+            |(saved_revision, saved_font, saved_color, saved_atlas)| {
+                *saved_revision == revision
+                    && saved_font == font
+                    && *saved_color == color
+                    && saved_atlas.ptr_eq(&atlas)
+            },
+        ) {
+            return;
+        }
+
+        self.rows.clear();
+        self.style = Some((revision, font.clone(), color, atlas));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PaintedSpan {
+    line: usize,
+    start: usize,
+    end: usize,
+    first_col: usize,
+    last_col: usize,
+}
+
+struct PaintedRow {
+    span: PaintedSpan,
+    cells: RowCells,
+    line_end: usize,
+    ends_line: bool,
+    from: usize,
+    to: usize,
+    text: String,
+    galley: Option<Arc<egui::Galley>>,
+    accessibility: Option<RunAccessibility>,
+    misspellings: Option<crate::spell::Misspellings>,
+}
+
+struct RunAccessibility {
+    origin: f32,
+    value: String,
+    lengths: Vec<u8>,
+    words: Vec<u8>,
+    positions: Vec<f32>,
+    widths: Vec<f32>,
+}
+
+impl PaintedRow {
+    fn new(
+        editor: &Editor,
+        span: PaintedSpan,
+        painter: &egui::Painter,
+        font: &FontId,
+        color: Color32,
+    ) -> Self {
+        let PaintedSpan {
+            line,
+            start,
+            end,
+            first_col,
+            last_col,
+        } = span;
+        let cells = editor.row_cells(line, start, end);
+        let from = start
+            + cells
+                .offset(first_col.saturating_sub(TAB_WIDTH))
+                .min(end - start);
+        let to = start
+            + cells
+                .offset(last_col.saturating_add(TAB_WIDTH))
+                .min(end - start);
+        let text = editor.text.slice(from..to).to_string();
+        let galley = (from < to).then(|| {
+            painter.layout_no_wrap(cells.render(&text, from - start), font.clone(), color)
+        });
+        Self {
+            span,
+            cells,
+            line_end: editor.text.line_to_char(line + 1),
+            ends_line: end == editor.text.line_to_char(line) + content_len(editor.text.line(line)),
+            from,
+            to,
+            text,
+            galley,
+            accessibility: None,
+            misspellings: None,
+        }
+    }
 }
 
 struct Snapshot {
@@ -379,13 +484,12 @@ impl Editor {
             selecting: false,
             scroll_grab: None,
             preedit: String::new(),
-            blink_start: Instant::now(),
+            paint_cache: PaintCache::default(),
             crlf,
         }
     }
 
     pub fn mark_modified(&mut self) {
-        self.blink_start = Instant::now();
         self.revision = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -394,7 +498,6 @@ impl Editor {
     }
     pub fn request_focus(&mut self) {
         self.end_typing_group();
-        self.blink_start = Instant::now();
         self.focus = true;
     }
 
@@ -614,7 +717,6 @@ impl Editor {
     }
 
     fn move_cursor(&mut self, cursor: usize, extend: bool) {
-        self.blink_start = Instant::now();
         self.cursor = cursor;
         if !extend {
             self.anchor = cursor;
@@ -1254,17 +1356,6 @@ impl Editor {
                 egui::StrokeKind::Inside,
             );
         }
-        if response.gained_focus()
-            || (response.has_focus()
-                && ui.input(|i| {
-                    i.pointer.primary_down()
-                        || i.events
-                            .iter()
-                            .any(|e| matches!(e, Event::Key { .. } | Event::Text(_)))
-                }))
-        {
-            self.blink_start = Instant::now();
-        }
         self.paint(ui, &response, viewport, &font, cell, row_height);
 
         if max_y > 0.0 {
@@ -1378,31 +1469,46 @@ impl Editor {
         let height = ui.fonts(|fonts| fonts.row_height(font));
         let text_top = |top: f32| snap(top + (row_height - height) * 0.5);
         let mut caret_pos = Pos2::new(snap(screen_x(caret.1)), text_top(screen_y(caret.0)));
+        let atlas = ui.fonts(|fonts| fonts.texture_atlas());
+        self.paint_cache
+            .prepare(self.revision, font, text_color, &atlas);
+        self.paint_cache
+            .rows
+            .retain(|row, _| (first_row..last_row).contains(row));
         for row in first_row..last_row {
             let (line, start, end) = self.row_span(row);
+            let span = PaintedSpan {
+                line,
+                start,
+                end,
+                first_col,
+                last_col,
+            };
+            let mut painted = self
+                .paint_cache
+                .rows
+                .remove(&row)
+                .filter(|cached| cached.span == span)
+                .unwrap_or_else(|| PaintedRow::new(self, span, &painter, font, text_color));
+            let PaintedRow {
+                cells,
+                from,
+                to,
+                line_end,
+                ends_line,
+                text,
+                galley,
+                accessibility,
+                misspellings,
+                ..
+            } = &mut painted;
+            let (from, to, line_end) = (*from, *to, *line_end);
             let top = screen_y(row);
-            let row_len = end - start;
-            let cells = self.row_cells(line, start, end);
-            let line_end = self.text.line_to_char(line + 1);
-            let newline_selected = selection.start <= end
-                && end < selection.end
-                && line_end > end
-                && content_len(self.text.line(line)) + self.text.line_to_char(line) == end;
-            let from = start
-                + cells
-                    .offset(first_col.saturating_sub(TAB_WIDTH))
-                    .min(row_len);
-            let to = start
-                + cells
-                    .offset(last_col.saturating_add(TAB_WIDTH))
-                    .min(row_len);
+            let newline_selected =
+                selection.start <= end && end < selection.end && line_end > end && *ends_line;
             // Use the painted run for glyph boundaries, including expanded tabs and fallback fonts.
             let base = cells.column(from - start);
             let origin = Pos2::new(snap(screen_x(base)), text_top(top));
-            let text = self.text.slice(from..to).to_string();
-            let galley = (from < to).then(|| {
-                painter.layout_no_wrap(cells.render(&text, from - start), font.clone(), text_color)
-            });
             let run = galley.as_ref().and_then(|g| g.rows.first());
             let screen_x = |col: usize| {
                 if let Some(run) = run
@@ -1434,50 +1540,62 @@ impl Editor {
             if accessible {
                 // Bound the UI Automation tree to visible text, including the caret on empty rows.
                 let run_id = response.id.with(("text", row));
-                let limit = if to == end
-                    && end == self.text.line_to_char(line) + content_len(self.text.line(line))
-                {
+                let limit = if to == end && *ends_line {
                     line_end
                 } else {
                     to
                 };
-                let value = self.text.slice(from..limit).to_string();
-                let origin = screen_x(cells.column(from - start));
-                let lengths: Vec<_> = value.chars().map(|ch| ch.len_utf8() as u8).collect();
-                let mut words: Vec<u8> = Vec::new();
-                let mut previous = None;
-                for ch in value.chars() {
-                    let class = char_class(ch);
-                    if previous != Some(class) || words.last() == Some(&u8::MAX) {
-                        words.push(0);
-                    }
-                    if let Some(last) = words.last_mut() {
-                        *last += 1;
-                    }
-                    previous = Some(class);
-                }
-                let positions: Vec<_> = (from..limit)
-                    .map(|i| screen_x(cells.column(i - start)) - origin)
-                    .collect();
-                let widths: Vec<_> = (from..limit)
-                    .map(|i| {
-                        if i >= end {
-                            0.
-                        } else {
-                            screen_x(cells.column(i - start + 1))
-                                - screen_x(cells.column(i - start))
+                let origin = screen_x(base);
+                let data = if let Some(data) =
+                    accessibility.as_ref().filter(|data| data.origin == origin)
+                {
+                    data
+                } else {
+                    let value = self.text.slice(from..limit).to_string();
+                    let lengths: Vec<_> = value.chars().map(|ch| ch.len_utf8() as u8).collect();
+                    let mut words: Vec<u8> = Vec::new();
+                    let mut previous = None;
+                    for ch in value.chars() {
+                        let class = char_class(ch);
+                        if previous != Some(class) || words.last() == Some(&u8::MAX) {
+                            words.push(0);
                         }
+                        if let Some(last) = words.last_mut() {
+                            *last += 1;
+                        }
+                        previous = Some(class);
+                    }
+                    let positions: Vec<_> = (from..limit)
+                        .map(|i| screen_x(cells.column(i - start)) - origin)
+                        .collect();
+                    let widths: Vec<_> = (from..limit)
+                        .map(|i| {
+                            if i >= end {
+                                0.
+                            } else {
+                                screen_x(cells.column(i - start + 1))
+                                    - screen_x(cells.column(i - start))
+                            }
+                        })
+                        .collect();
+                    accessibility.insert(RunAccessibility {
+                        origin,
+                        value,
+                        lengths,
+                        words,
+                        positions,
+                        widths,
                     })
-                    .collect();
+                };
                 ctx.with_accessibility_parent(response.id, || {
                     ctx.accesskit_node_builder(run_id, |n| {
                         n.set_role(accesskit::Role::TextRun);
-                        n.set_value(value);
+                        n.set_value(data.value.clone());
                         n.set_text_direction(accesskit::TextDirection::LeftToRight);
-                        n.set_character_lengths(lengths);
-                        n.set_word_lengths(words);
-                        n.set_character_positions(positions);
-                        n.set_character_widths(widths);
+                        n.set_character_lengths(data.lengths.clone());
+                        n.set_word_lengths(data.words.clone());
+                        n.set_character_positions(data.positions.clone());
+                        n.set_character_widths(data.widths.clone());
                         n.set_bounds(accesskit::Rect {
                             x0: origin as f64,
                             y0: top as f64,
@@ -1496,7 +1614,10 @@ impl Editor {
                     && let Some(first) = run.glyphs.first()
                 {
                     let baseline = origin.y + run.pos.y + first.pos.y;
-                    for misspelling in crate::spell::check(&text) {
+                    if misspellings.is_none() {
+                        *misspellings = crate::spell::check(text, ctx);
+                    }
+                    for misspelling in misspellings.iter().flat_map(|ranges| ranges.iter()) {
                         if (misspelling.start == 0
                             && from > self.text.line_to_char(line)
                             && word_char(self.text.char(from - 1)))
@@ -1522,6 +1643,9 @@ impl Editor {
                         ));
                     }
                 }
+            }
+            if row - first_row < PAINT_CACHE_ROWS && to - from <= PAINT_CACHE_CHARS {
+                self.paint_cache.rows.insert(row, painted);
             }
         }
         if accessible && !self.accessible_rows.is_empty() {
@@ -1563,12 +1687,7 @@ impl Editor {
             });
             if viewport.intersects(caret_rect) {
                 if self.selection().is_empty() {
-                    let phase = self.blink_start.elapsed().as_millis() as u64 % 1060;
-                    if phase < 530 || !self.preedit.is_empty() {
-                        painter.rect_filled(caret_rect, 0., text_color);
-                    }
-                    ui.ctx()
-                        .request_repaint_after(Duration::from_millis(530 - phase % 530));
+                    painter.rect_filled(caret_rect, 0., text_color);
                 }
                 if !self.preedit.is_empty() {
                     let bounds = painter.text(
@@ -1677,6 +1796,75 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paint_cache_reuses_visible_layout_and_updates_accessible_text_after_edit() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut editor = Editor::new(Rope::from_str("a\té\r\nsecond"));
+        editor.spell = false;
+        let paint = |editor: &mut Editor| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(450.0, 250.0))),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    editor.show(ui, 14.0, true, "test");
+                });
+            });
+        };
+
+        paint(&mut editor);
+        let row = &editor.paint_cache.rows[&0];
+        let original = row.galley.clone().unwrap();
+        assert_eq!(row.accessibility.as_ref().unwrap().value, "a\té\r\n");
+
+        editor.move_cursor(1, false);
+        paint(&mut editor);
+        let row = &editor.paint_cache.rows[&0];
+        assert!(Arc::ptr_eq(row.galley.as_ref().unwrap(), &original));
+
+        editor.replace_range(0, 1, "β");
+        paint(&mut editor);
+        let row = &editor.paint_cache.rows[&0];
+        assert!(!Arc::ptr_eq(row.galley.as_ref().unwrap(), &original));
+        assert_eq!(row.accessibility.as_ref().unwrap().value, "β\té\r\n");
+    }
+
+    #[test]
+    fn caret_is_painted_while_focused_and_hidden_after_focus_leaves() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new(Rope::from_str("hello"));
+        editor.spell = false;
+        let paint = |editor: &mut Editor| {
+            ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    editor.show(ui, 14.0, true, "test");
+                });
+            })
+        };
+        let first = paint(&mut editor);
+        let ime = first
+            .platform_output
+            .ime
+            .expect("focused editor must place IME");
+        let has_caret = |output: &egui::FullOutput| {
+            output.shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Rect(shape) if shape.rect == ime.cursor_rect)
+            })
+        };
+        assert!(has_caret(&first));
+        assert!(has_caret(&paint(&mut editor)));
+
+        ctx.memory_mut(|memory| {
+            let focused = memory.focused().unwrap();
+            memory.surrender_focus(focused);
+        });
+        let blurred = paint(&mut editor);
+        assert!(blurred.platform_output.ime.is_none());
+        assert!(!has_caret(&blurred));
+    }
 
     #[test]
     fn grouped_typing_and_undo_restore_revisions_and_selections() {

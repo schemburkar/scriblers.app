@@ -1,0 +1,8 @@
+{
+  "identifier": "app.scriblers.benchmark",
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://127.0.0.1:1/latest.json"]
+    }
+  }
+}

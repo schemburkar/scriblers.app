@@ -45,6 +45,14 @@ cargo test --locked --release --manifest-path native/Cargo.toml -- --include-ign
 
 The opt-in load test writes 256 MiB of UTF-8 data with 16,777,216 newline-terminated records to a temporary file. It starts a background read, switches to a new tab, runs headless egui frames and times the first frame on returning to the file. It measures CPU work, excluding OS window composition and GPU presentation. The file may be in the OS cache. Results vary by machine.
 
+## Idle rendering and profiling
+
+The editor uses a steady caret while focused. File launches arrive through filesystem notifications. Search schedules a debounce deadline, and workers wake the UI on completion. Minimized windows still process saves and launch requests.
+
+Set `SCRIBLERS_FRAME_LOG` to a writable file path before starting the native app to trace egui frames. The first column is elapsed microseconds. Each line includes the UI thread ID, cumulative Windows UI thread CPU time, draw duration, event count, focus, minimized state and repaint causes. The trace replaces the file at startup. Leave the variable unset for normal use. Driver and worker CPU are separate from UI thread time.
+
+See [Windows benchmarking](bench/README.md) for the isolated process-tree comparison.
+
 ## Windows packaging
 
 Run `./native/package.ps1` from the repository root. Pass `-MakeNsis` to point to another NSIS installation. The script builds the executable, generates the supported extension list from the original configuration, and creates `target/release/ScriblersNativeSetup.exe` and `native.json` under this directory. Installation is per-user, with a separate Start menu entry and uninstaller.

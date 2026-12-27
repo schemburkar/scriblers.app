@@ -4,6 +4,7 @@ mod dialogs;
 mod editor;
 mod instance;
 mod menus;
+mod profile;
 mod search;
 mod sidebar;
 mod spell;
@@ -151,6 +152,9 @@ struct App {
     rx: mpsc::Receiver<Event>,
     inbox: mpsc::Receiver<Vec<PathBuf>>,
     tabs: Vec<Tab>,
+    tab_info: Vec<TabInfo>,
+    #[cfg(windows)]
+    requested_cjk: bool,
     selected: u64,
     next: u64,
     sidebar: Sidebar,
@@ -234,13 +238,7 @@ impl App {
         if let Some(windows) = std::env::var_os("WINDIR") {
             let mut fonts = egui::FontDefinitions::default();
             let dir = PathBuf::from(windows).join("Fonts");
-            for name in [
-                "Nirmala.ttf",
-                "msyh.ttc",
-                "malgun.ttf",
-                "meiryo.ttc",
-                "seguisym.ttf",
-            ] {
+            for name in ["Nirmala.ttf", "seguisym.ttf"] {
                 if let Ok(bytes) = std::fs::read(dir.join(name)) {
                     fonts
                         .font_data
@@ -290,6 +288,9 @@ impl App {
             rx,
             inbox,
             tabs: vec![],
+            tab_info: vec![],
+            #[cfg(windows)]
+            requested_cjk: false,
             selected: 0,
             next: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -333,16 +334,29 @@ impl App {
     fn tab(&mut self, id: u64) -> Option<&mut Tab> {
         self.tabs.iter_mut().find(|t| t.meta.id == id)
     }
-    fn info(&self) -> Vec<TabInfo> {
-        self.tabs
-            .iter()
-            .map(|t| TabInfo {
-                id: t.meta.id,
-                name: t.meta.name.clone(),
-                path: t.meta.path.as_ref().map(|p| p.display().to_string()),
-                state: t.state(),
-            })
-            .collect()
+    fn sync_sidebar(&mut self) {
+        self.tab_info.truncate(self.tabs.len());
+        for (index, tab) in self.tabs.iter().enumerate() {
+            let meta = &tab.meta;
+            if let Some(info) = self.tab_info.get_mut(index) {
+                info.id = meta.id;
+                info.state = tab.state();
+                if info.name != meta.name {
+                    info.name.clone_from(&meta.name);
+                }
+                if info.path != meta.path {
+                    info.path.clone_from(&meta.path);
+                }
+            } else {
+                self.tab_info.push(TabInfo {
+                    id: meta.id,
+                    name: meta.name.clone(),
+                    path: meta.path.clone(),
+                    state: tab.state(),
+                });
+            }
+        }
+        self.sidebar.sync(&self.tab_info);
     }
     fn changed(&mut self) {
         self.due
@@ -350,7 +364,7 @@ impl App {
         self.ctx.request_repaint_after(Duration::from_millis(510));
     }
     fn snapshot(&mut self) -> Session {
-        self.sidebar.sync(&self.info());
+        self.sync_sidebar();
         Session {
             tabs: self.tabs.iter().map(Tab::record).collect(),
             selected: self.selected,
@@ -394,7 +408,7 @@ impl App {
             self.next = self.next.max(record.id);
             self.tabs.push(Tab::new(record));
         }
-        self.sidebar.sync(&self.info());
+        self.sync_sidebar();
         if self.tabs.is_empty() {
             self.add(Record::default())
         } else {
@@ -577,7 +591,7 @@ impl App {
         });
     }
     fn close(&mut self, id: u64) {
-        self.sidebar.sync(&self.info());
+        self.sync_sidebar();
         let order = self.sidebar.ordered_ids();
         let i = order.iter().position(|&n| n == id).unwrap_or_default();
         self.tabs.retain(|t| t.meta.id != id);
@@ -848,6 +862,26 @@ mod integration {
         let e = &a.tab(id).unwrap().editor;
         assert_eq!((e.anchor, e.cursor), (7, 12));
     }
+    #[test]
+    #[cfg(windows)]
+    fn fallback_detection_includes_editor_and_sidebar_text() {
+        let mut a = app();
+        let render = |a: &mut App| {
+            let mut required = false;
+            let _ = a.ctx.clone().run(RawInput::default(), |ctx| {
+                a.draw(ctx);
+                required = appearance::needs_cjk(ctx);
+            });
+            required
+        };
+        assert!(!render(&mut a));
+        a.tabs[0].meta.name = "文件".into();
+        assert!(render(&mut a));
+        a.tabs[0].meta.name = "Untitled".into();
+        frame(&mut a, vec![Input::Text("本文".into())]);
+        assert!(render(&mut a));
+    }
+
     #[test]
     fn caret_tracks_ascenders_without_moving_after_descenders_or_punctuation() {
         let mut a = app();

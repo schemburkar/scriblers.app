@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::{cell::OnceCell, sync::Arc};
 
 use eframe::egui::{self, Color32, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -9,7 +10,7 @@ use crate::appearance;
 pub struct TabInfo {
     pub id: u64,
     pub name: String,
-    pub path: Option<String>,
+    pub path: Option<std::path::PathBuf>,
     pub state: &'static str,
 }
 
@@ -124,7 +125,10 @@ struct DropRow {
 }
 
 pub struct Sidebar {
-    entries: Vec<Entry>,
+    entries: Arc<Vec<Entry>>,
+    tab_indices: Option<HashMap<u64, usize>>,
+    revision: u64,
+    serialized: OnceCell<Value>,
     drag: Option<Row>,
     focus: Option<Row>,
     dialog: Option<GroupDialog>,
@@ -163,7 +167,10 @@ impl Sidebar {
             })
             .collect();
         Self {
-            entries,
+            entries: Arc::new(entries),
+            tab_indices: None,
+            revision: 0,
+            serialized: OnceCell::new(),
             drag: None,
             focus: None,
             dialog: None,
@@ -172,7 +179,23 @@ impl Sidebar {
         }
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn entries_mut(&mut self) -> &mut Vec<Entry> {
+        self.revision = self.revision.wrapping_add(1);
+        self.serialized.take();
+        Arc::make_mut(&mut self.entries)
+    }
+
     pub fn value(&self) -> Value {
+        self.serialized
+            .get_or_init(|| self.serialize_entries())
+            .clone()
+    }
+
+    fn serialize_entries(&self) -> Value {
         Value::Array(
             self.entries
                 .iter()
@@ -195,25 +218,40 @@ impl Sidebar {
     }
 
     pub fn sync(&mut self, tabs: &[TabInfo]) {
-        let live: HashSet<_> = tabs.iter().map(|tab| tab.id).collect();
+        if self.tab_indices.as_ref().is_some_and(|indices| {
+            indices.len() == tabs.len()
+                && tabs
+                    .iter()
+                    .enumerate()
+                    .all(|(i, tab)| indices.get(&tab.id) == Some(&i))
+        }) {
+            return;
+        }
+        let live: HashMap<_, _> = tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| (tab.id, i))
+            .collect();
         let mut placed = HashSet::new();
         let mut group_ids = HashSet::new();
-        self.entries.retain_mut(|entry| match entry {
-            Entry::Tab(id) => live.contains(id) && placed.insert(*id),
+        let entries = self.entries_mut();
+        entries.retain_mut(|entry| match entry {
+            Entry::Tab(id) => live.contains_key(id) && placed.insert(*id),
             Entry::Group(group) => {
                 if !group_ids.insert(group.id.clone()) {
                     return false;
                 }
                 group
                     .tabs
-                    .retain(|id| live.contains(id) && placed.insert(*id));
+                    .retain(|id| live.contains_key(id) && placed.insert(*id));
                 true
             }
         });
-        self.entries.extend(
+        entries.extend(
             tabs.iter()
                 .filter_map(|tab| placed.insert(tab.id).then_some(Entry::Tab(tab.id))),
         );
+        self.tab_indices = Some(live);
     }
 
     pub fn ordered_ids(&self) -> Vec<u64> {
@@ -245,7 +283,7 @@ impl Sidebar {
             group.tabs.push(id);
             group.collapsed = false;
         } else {
-            self.entries.push(Entry::Tab(id));
+            self.entries_mut().push(Entry::Tab(id));
         }
     }
 
@@ -257,7 +295,7 @@ impl Sidebar {
     }
 
     fn group_mut(&mut self, id: &str) -> Option<&mut Group> {
-        self.entries.iter_mut().find_map(|entry| match entry {
+        self.entries_mut().iter_mut().find_map(|entry| match entry {
             Entry::Group(group) if group.id == id => Some(group),
             _ => None,
         })
@@ -269,7 +307,7 @@ impl Sidebar {
 
     fn remove(&mut self, row: &Row) -> Option<Entry> {
         if let Some(index) = self.entries.iter().position(|entry| entry.matches(row)) {
-            return Some(self.entries.remove(index));
+            return Some(self.entries_mut().remove(index));
         }
         if let Row::Tab(id) = row {
             let group_id = self.container(*id)?.id.clone();
@@ -321,7 +359,7 @@ impl Sidebar {
                 .iter()
                 .position(|entry| entry.matches(target))
                 .unwrap_or(self.entries.len());
-            self.entries
+            self.entries_mut()
                 .insert(index + usize::from(position == Position::After), entry);
         }
     }
@@ -331,9 +369,9 @@ impl Sidebar {
             .entries
             .iter()
             .position(|entry| entry.matches(&Row::Group(id.to_owned())))
-            && let Entry::Group(group) = self.entries.remove(index)
+            && let Entry::Group(group) = self.entries_mut().remove(index)
         {
-            self.entries
+            self.entries_mut()
                 .splice(index..index, group.tabs.into_iter().map(Entry::Tab));
         }
     }
@@ -389,7 +427,7 @@ impl Sidebar {
                         self.entries.iter().position(|entry| entry.matches(&root))
                     })
                     .map_or(self.entries.len(), |index| index + 1);
-                self.entries.insert(
+                self.entries_mut().insert(
                     index,
                     Entry::Group(Group {
                         id: id.clone(),
@@ -539,14 +577,16 @@ impl Sidebar {
                 self.focus = Some(rows[(i + rows.len() - 1) % rows.len()].key.clone())
             }
             if let Row::Group(id) = &rows[i].key
+                && let Some(collapsed) = if key(egui::Key::ArrowLeft) {
+                    Some(true)
+                } else if key(egui::Key::ArrowRight) {
+                    Some(false)
+                } else {
+                    None
+                }
                 && let Some(g) = self.group_mut(id)
             {
-                if key(egui::Key::ArrowLeft) {
-                    g.collapsed = true
-                }
-                if key(egui::Key::ArrowRight) {
-                    g.collapsed = false
-                }
+                g.collapsed = collapsed;
             }
         }
         if let Some(target) = self.focus.take()
@@ -558,7 +598,6 @@ impl Sidebar {
         }
     }
     pub fn show(&mut self, ui: &mut Ui, tabs: &[TabInfo], selected: u64) -> Option<Action> {
-        self.sync(tabs);
         if !self.show_drag_handles || self.collapsed {
             self.drag = None;
         }
@@ -585,7 +624,6 @@ impl Sidebar {
         };
         ui.add_space(2.0);
 
-        let tabs: HashMap<_, _> = tabs.iter().map(|tab| (tab.id, tab)).collect();
         let entries = self.entries.clone();
         let controls_height = if self.collapsed { 100.0 } else { 72.0 };
         ui.scope(|ui| {
@@ -597,10 +635,15 @@ impl Sidebar {
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     let mut rows = Vec::new();
-                    for entry in &entries {
+                    for entry in entries.iter() {
                         match entry {
                             Entry::Tab(id) => {
-                                if let Some(tab) = tabs.get(id) {
+                                if let Some(tab) = self
+                                    .tab_indices
+                                    .as_ref()
+                                    .and_then(|m| m.get(id))
+                                    .and_then(|&i| tabs.get(i))
+                                {
                                     rows.push(self.tab_row(ui, tab, None, selected, &mut action));
                                 }
                             }
@@ -608,7 +651,12 @@ impl Sidebar {
                                 rows.push(self.group_row(ui, group, selected, &mut action));
                                 if !group.collapsed {
                                     for id in &group.tabs {
-                                        if let Some(tab) = tabs.get(id) {
+                                        if let Some(tab) = self
+                                            .tab_indices
+                                            .as_ref()
+                                            .and_then(|m| m.get(id))
+                                            .and_then(|&i| tabs.get(i))
+                                        {
                                             rows.push(self.tab_row(
                                                 ui,
                                                 tab,
@@ -780,7 +828,7 @@ impl Sidebar {
             );
             if let Some(path) = &tab.path {
                 ui.label(
-                    egui::RichText::new(path)
+                    egui::RichText::new(path.to_string_lossy())
                         .monospace()
                         .size(12.0)
                         .color(appearance::muted(ui)),
@@ -1501,6 +1549,25 @@ mod tests {
 
     fn group(id: &str) -> Row {
         Row::Group(id.to_owned())
+    }
+
+    #[test]
+    fn sidebar_reuses_layout_until_order_or_groups_change() {
+        let mut sidebar = Sidebar::new(Value::Null);
+        let tabs = [tab(1), tab(2)];
+        sidebar.sync(&tabs);
+        let first = sidebar.value();
+        let revision = sidebar.revision();
+        sidebar.sync(&tabs);
+        assert_eq!(revision, sidebar.revision());
+        assert!(sidebar.serialized.get().is_some());
+        sidebar.move_row(&Row::Tab(2), &Row::Tab(1), Position::Before);
+        assert!(sidebar.serialized.get().is_none());
+        assert_ne!(sidebar.value(), first);
+        sidebar.sync(&tabs);
+        assert_eq!(sidebar.ordered_ids(), [2, 1]);
+        sidebar.sync(&tabs[..1]);
+        assert_eq!(sidebar.ordered_ids(), [1]);
     }
 
     #[test]
