@@ -116,6 +116,8 @@ struct PaintedRow {
     to: usize,
     text: String,
     galley: Option<Arc<egui::Galley>>,
+    #[cfg(windows)]
+    shaped: Option<crate::unicode::Run>,
     accessibility: Option<RunAccessibility>,
     misspellings: Option<crate::spell::Misspellings>,
 }
@@ -154,9 +156,10 @@ impl PaintedRow {
                 .offset(last_col.saturating_add(TAB_WIDTH))
                 .min(end - start);
         let text = editor.text.slice(from..to).to_string();
-        let galley = (from < to).then(|| {
-            painter.layout_no_wrap(cells.render(&text, from - start), font.clone(), color)
-        });
+        let display = cells.render(&text, from - start);
+        #[cfg(windows)]
+        let shaped = crate::unicode::shape(painter.ctx(), &display, font.size, color);
+        let galley = (from < to).then(|| painter.layout_no_wrap(display, font.clone(), color));
         Self {
             span,
             cells,
@@ -166,6 +169,8 @@ impl PaintedRow {
             to,
             text,
             galley,
+            #[cfg(windows)]
+            shaped,
             accessibility: None,
             misspellings: None,
         }
@@ -456,6 +461,10 @@ fn content_len(line: RopeSlice<'_>) -> usize {
 }
 
 impl Editor {
+    #[cfg(all(test, windows))]
+    pub fn has_shaped_run(&self) -> bool {
+        self.paint_cache.rows.values().any(|r| r.shaped.is_some())
+    }
     pub fn new(text: Rope) -> Self {
         let first = text.line(0);
         let end = first.len_chars();
@@ -1432,6 +1441,33 @@ impl Editor {
     fn hit_test(&self, viewport: Rect, mouse: Pos2, cell: f32, row_height: f32) -> usize {
         let row = (self.y + f64::from((mouse.y - viewport.top()) / row_height)).floor() as usize;
         let row = row.min(self.row_count() - 1);
+        #[cfg(windows)]
+        if let Some(painted) = self.paint_cache.rows.get(&row)
+            && let Some(shaped) = &painted.shaped
+            && self
+                .paint_cache
+                .style
+                .as_ref()
+                .is_some_and(|s| s.0 == self.revision)
+        {
+            use unicode_segmentation::UnicodeSegmentation;
+            let offset = painted.from - painted.span.start;
+            let base = painted.cells.column(offset);
+            let x = mouse.x - viewport.left() - (base as f64 - self.x) as f32 * cell;
+            let mut best = (f32::INFINITY, painted.from);
+            let mut index = 0;
+            for cluster in painted.text.graphemes(true).chain(std::iter::once("")) {
+                let col = painted.cells.column(offset + index) - base;
+                if let Some(pos) = shaped.positions.get(col) {
+                    let distance = (x - pos).abs();
+                    if distance < best.0 {
+                        best = (distance, painted.from + index);
+                    }
+                }
+                index += cluster.chars().count();
+            }
+            return best.1;
+        }
         let col = (self.x + f64::from((mouse.x - viewport.left()) / cell)).round() as usize;
         self.offset_in_row(row, col)
     }
@@ -1498,6 +1534,8 @@ impl Editor {
                 ends_line,
                 text,
                 galley,
+                #[cfg(windows)]
+                shaped,
                 accessibility,
                 misspellings,
                 ..
@@ -1511,6 +1549,13 @@ impl Editor {
             let origin = Pos2::new(snap(screen_x(base)), text_top(top));
             let run = galley.as_ref().and_then(|g| g.rows.first());
             let screen_x = |col: usize| {
+                #[cfg(windows)]
+                if let Some(shaped) = shaped.as_ref()
+                    && let Some(offset) =
+                        col.checked_sub(base).and_then(|i| shaped.positions.get(i))
+                {
+                    return origin.x + offset;
+                }
                 if let Some(run) = run
                     && (base..=base + run.glyphs.len()).contains(&col)
                 {
@@ -1608,7 +1653,21 @@ impl Editor {
                     .push((run_id.value().into(), from..limit));
             }
             if let Some(galley) = &galley {
-                painter.galley(origin, galley.clone(), text_color);
+                #[cfg(windows)]
+                let drawn = if let Some(shaped) = shaped.as_ref()
+                    && let Some(run) = run
+                    && let Some(first) = run.glyphs.first()
+                {
+                    shaped.paint(&painter, origin.x, origin.y + run.pos.y + first.pos.y);
+                    true
+                } else {
+                    false
+                };
+                #[cfg(not(windows))]
+                let drawn = false;
+                if !drawn {
+                    painter.galley(origin, galley.clone(), text_color);
+                }
                 if self.spell
                     && let Some(run) = run
                     && let Some(first) = run.glyphs.first()

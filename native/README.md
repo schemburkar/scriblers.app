@@ -12,7 +12,7 @@ cargo run --locked --release --manifest-path native/Cargo.toml
 
 For a clean test profile, set `$env:SCRIBLERS_NATIVE_HOME = "$PWD\native\target\trial"` before launching. This disables legacy import and automatic update checks. Each profile has a separate instance lock. Other launches forward their file arguments to the running instance.
 
-The default Windows profile is `%APPDATA%\app.scriblers.native`. With no native session, the app reads the Tauri stores in `%APPDATA%\app.scriblers` once. The native app writes its own session manifest and draft files. **Linked files still point to the originals.** Save and Rename operate on those files. Use copies for side-by-side testing.
+The production profile is `%APPDATA%\app.scriblers\native`. On first launch it imports the saved Tauri stores from the parent folder, including tab order, groups, selected tab, linked paths, unsaved drafts and theme. The source stores and the separate `app.scriblers.native` preview profile stay untouched. Future launches use the committed native session. Changes made later in Tauri or the preview are not synchronized. In-memory undo history and WebView-only preferences do not transfer. **Linked files still point to the originals.** Save and Rename operate on those files. Use copies for side-by-side testing.
 
 ## What the port covers
 
@@ -24,7 +24,7 @@ The default Windows profile is `%APPDATA%\app.scriblers.native`. With no native 
 | Editor | Viewport rendering, background layout indexing, UTF-8, CRLF, tab insertion, clipboard, keyboard and pointer selection, word wrap, zoom, Windows spelling checks and suggestions |
 | Search | Ctrl+Shift+F, cancellable literal search across titles, drafts and unopened linked files, previews and jump to first match per tab |
 | Recovery | Background draft snapshots, atomic manifest replacement, close-time flush, per-tab caret and selection restore, theme, zoom and view preferences |
-| Desktop | Light and dark themes, system default on first use, status bar, shortcuts, credits, Windows installer, Open With registration and signed update manifest support |
+| Desktop | Light and dark themes, system default on first use, status bar, shortcuts, credits, Windows installer, Open With registration and Tauri-compatible installer signature verification |
 
 ## Keyboard and accessibility
 
@@ -53,15 +53,17 @@ Set `SCRIBLERS_FRAME_LOG` to a writable file path before starting the native app
 
 See [Windows benchmarking](bench/README.md) for the isolated process-tree comparison.
 
-## Windows packaging
+## Windows packaging and upgrades
 
-Run `./native/package.ps1` from the repository root. Pass `-MakeNsis` to point to another NSIS installation. The script builds the executable, generates the supported extension list from the original configuration, and creates `target/release/ScriblersNativeSetup.exe` and `native.json` under this directory. Installation is per-user, with a separate Start menu entry and uninstaller.
+Run `./native/package.ps1` from the repository root. Use `-MakeNsis` for a custom NSIS path. The x64 release outputs are `native/target/release/scriblers.exe` and `Scriblers_0.3.0_x64-setup.exe`. The installer uses the per-user Scriblers install directory, uninstall key, existing shortcuts and `app.scriblers` taskbar identity. The app and setup EXEs have no Authenticode signature.
 
-The optional `-Sign` switch uses the repository's Tauri signing CLI and its signing environment to sign the manifest. This packaging step requires the existing npm dependencies. The native client checks the dedicated GitHub release tag `native-stable` for `native.json` and `native.json.sig`, verifies the signature against the project public key, checks product and version, then verifies the installer SHA-256 before offering installation. Packaging never publishes a release. The Tauri feed and publish workflow are unchanged.
+For the update channel use `./native/package.ps1 -Sign` with the same Tauri updater key and password as production. This generates a detached installer signature and `latest.json`. The existing Tauri updater requires the matching signature. The native client also checks the version embedded in the signature. The manual Build native Windows release workflow builds artifacts without publishing. The existing Tauri publish workflow remains separate.
+
+The migration targets **0.2.0 Windows x64 per-user NSIS**. The feed only advertises `windows-x86_64-nsis` to avoid applying an NSIS update to an MSI installation. Older clients without installer-specific target support need a separate upgrade path, such as installing 0.2.0 first. Keep the 0.2.0 installer available. Before promotion, test a signed update on an isolated installed profile, verify drafts and linked files after restart, and check a second launch and uninstall. Upload the exact setup, its .sig and latest.json together to the matching v0.3.0 release only after validation. Reverting to Tauri reopens the old snapshot and cannot recover newer native edits automatically.
 
 ## Remaining parity checks
 
-- The native editor uses a fixed cell grid. Lines over 4,096 characters use arithmetic wrapping and single-cell tabs. Complex script shaping, bidirectional text, IME and assistive technology need side-by-side testing. The undo stack retains 100 edit groups per tab during the session.
+- The native editor uses a fixed cell grid. Lines over 4,096 characters use arithmetic wrapping and single-cell tabs. Windows uses DirectWrite for complex editor runs and color emoji. Bidirectional selection, wrap boundaries, IME and assistive technology need side-by-side testing. The undo stack retains 100 edit groups per tab during the session.
 - A loaded file resides in memory. The port virtualizes rendering and processes I/O off the UI thread. Very large clipboard operations, editing while wrap indexes rebuild, and files near the machine's memory limit need further testing.
 - The title bar, native menus and dialogs differ visually from the WebView. Closing or reloading an edited tab asks before discarding changes. The file status counts Unicode scalar values, while JavaScript counts UTF-16 code units.
 - Windows spell checking depends on installed language support. Other platforms have no spelling provider here. macOS and Linux builds have not been validated.

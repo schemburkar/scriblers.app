@@ -1,0 +1,49 @@
+name: Build native Windows release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./native -> target"
+
+      - name: Install packaging tools
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { throw "npm ci failed" }
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE) { throw "NSIS installation failed" }
+
+      - name: Build and sign updater payload
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw "TAURI_SIGNING_PRIVATE_KEY is required" }
+          $makeNsis = Join-Path ${env:ProgramFiles(x86)} "NSIS/makensis.exe"
+          ./native/package.ps1 -MakeNsis $makeNsis -Sign
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scriblers-windows-x64
+          if-no-files-found: error
+          path: |
+            native/target/release/Scriblers_*_x64-setup.exe
+            native/target/release/Scriblers_*_x64-setup.exe.sig
+            native/target/release/latest.json

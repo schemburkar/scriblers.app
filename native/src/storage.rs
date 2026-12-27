@@ -206,6 +206,8 @@ fn sync_directory(_: &Path) {}
 
 const MANIFEST: &str = "session.json";
 const DRAFTS: &str = "drafts";
+const APP_ID: &str = "app.scriblers";
+const NATIVE_PROFILE: &str = "native";
 const VERSION: u32 = 1;
 
 #[derive(Deserialize, Serialize)]
@@ -328,31 +330,45 @@ fn draft_cache() -> &'static Mutex<DraftCache> {
     CACHE.get_or_init(Mutex::default)
 }
 
-pub fn root() -> Result<PathBuf, String> {
-    if let Some(override_path) =
-        env::var_os("SCRIBLERS_NATIVE_HOME").filter(|path| !path.is_empty())
-    {
-        return Ok(PathBuf::from(override_path));
-    }
+fn profile_override() -> Option<PathBuf> {
+    env::var_os("SCRIBLERS_NATIVE_HOME")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+fn app_data_root() -> Result<PathBuf, String> {
     directories::BaseDirs::new()
-        .map(|base| base.data_dir().join("app.scriblers.native"))
+        .map(|base| base.data_dir().join(APP_ID))
         .ok_or_else(|| "Could not locate Scriblers' application data directory".to_owned())
 }
 
+pub fn root() -> Result<PathBuf, String> {
+    match profile_override() {
+        Some(path) => Ok(path),
+        None => Ok(app_data_root()?.join(NATIVE_PROFILE)),
+    }
+}
+
 pub fn restore() -> Result<Session, String> {
-    let root = root()?;
+    match profile_override() {
+        Some(path) => Ok(restore_native(&path)?.unwrap_or_default()),
+        None => restore_app_data(&app_data_root()?),
+    }
+}
+
+fn restore_app_data(app_data: &Path) -> Result<Session, String> {
+    let root = app_data.join(NATIVE_PROFILE);
     if let Some(session) = restore_native(&root)? {
         return Ok(session);
     }
-    if env::var_os("SCRIBLERS_NATIVE_HOME")
-        .filter(|path| !path.is_empty())
-        .is_some()
-    {
+    let Some(legacy) = restore_legacy(app_data)? else {
         return Ok(Session::default());
-    }
-    match directories::BaseDirs::new() {
-        Some(base) => restore_legacy(&base.data_dir().join("app.scriblers")),
-        None => Ok(Session::default()),
+    };
+    let import = persist_session(&root, &legacy, true);
+    // If another launch completed the import first, restore its committed session.
+    match restore_native(&root)? {
+        Some(session) => Ok(session),
+        None => import.map(|()| legacy),
     }
 }
 
@@ -475,11 +491,18 @@ pub fn persist(session: &Session) -> Result<(), String> {
 }
 
 fn persist_at(root: &Path, session: &Session) -> Result<(), String> {
+    persist_session(root, session, false)
+}
+
+fn persist_session(root: &Path, session: &Session, first_write: bool) -> Result<(), String> {
     let mut cache = draft_cache()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let path = root.join(MANIFEST);
     let previous_bytes = read_optional(&path)?;
+    if first_write && previous_bytes.is_some() {
+        return Ok(());
+    }
     let previous = previous_bytes
         .as_deref()
         .map(|bytes| parse_manifest(bytes, &path))
@@ -567,7 +590,7 @@ fn persist_at(root: &Path, session: &Session) -> Result<(), String> {
             }
         }
     }
-    if let Err(error) = write_manifest(&path, &bytes) {
+    if let Err(error) = write_manifest(&path, &bytes, first_write) {
         for (path, _, _) in new_drafts {
             let _ = fs::remove_file(path);
         }
@@ -611,7 +634,7 @@ fn stage_draft(directory: &Path, text: &Rope) -> Result<tempfile::NamedTempFile,
     stage().map_err(|error| report("Could not write draft in", directory, error))
 }
 
-fn write_manifest(path: &Path, bytes: &[u8]) -> Result<(), String> {
+fn write_manifest(path: &Path, bytes: &[u8], first_write: bool) -> Result<(), String> {
     let parent = containing_directory(path);
     let write = || -> io::Result<()> {
         let mut temporary = Builder::new()
@@ -619,27 +642,37 @@ fn write_manifest(path: &Path, bytes: &[u8]) -> Result<(), String> {
             .tempfile_in(parent)?;
         temporary.write_all(bytes)?;
         temporary.as_file().sync_all()?;
-        temporary.persist(path)?;
+        if first_write {
+            temporary.persist_noclobber(path)?;
+        } else {
+            temporary.persist(path)?;
+        }
         sync_directory(parent);
         Ok(())
     };
     write().map_err(|error| report("Could not commit", path, error))
 }
 
-fn legacy_store(root: &Path, filename: &str) -> Result<Map<String, Value>, String> {
+fn legacy_store(root: &Path, filename: &str) -> Result<Option<Map<String, Value>>, String> {
     let path = root.join(filename);
     match read_optional(&path)? {
-        Some(bytes) => {
-            serde_json::from_slice(&bytes).map_err(|error| report("Could not decode", &path, error))
-        }
-        None => Ok(Map::new()),
+        Some(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|error| report("Could not decode", &path, error)),
+        None => Ok(None),
     }
 }
 
-fn restore_legacy(root: &Path) -> Result<Session, String> {
+fn restore_legacy(root: &Path) -> Result<Option<Session>, String> {
     let files = legacy_store(root, "openFiles.json")?;
     let order = legacy_store(root, "fileorder.json")?;
     let settings = legacy_store(root, "settings.json")?;
+    if files.is_none() && order.is_none() && settings.is_none() {
+        return Ok(None);
+    }
+    let files = files.unwrap_or_default();
+    let order = order.unwrap_or_default();
+    let settings = settings.unwrap_or_default();
     let ordered = order
         .get("order")
         .and_then(Value::as_array)
@@ -726,7 +759,7 @@ fn restore_legacy(root: &Path) -> Result<Session, String> {
         &tabs,
         order.get("selected").and_then(legacy_id).unwrap_or(0),
     );
-    Ok(Session {
+    Ok(Some(Session {
         tabs,
         selected,
         sidebar: Value::Array(sidebar),
@@ -737,7 +770,7 @@ fn restore_legacy(root: &Path) -> Result<Session, String> {
         },
         reopen: settings.get("startup_tabs").and_then(Value::as_str) != Some("new-tab"),
         ..Session::default()
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -824,13 +857,32 @@ mod tests {
     }
 
     #[test]
-    fn legacy_import_keeps_order_selection_groups_and_empty_edits() {
+    fn production_import_keeps_legacy_session_and_leaves_preview_untouched() {
         let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
+        let root = directory.path().join(APP_ID);
+        fs::create_dir(&root).unwrap();
+        let preview_root = directory.path().join("app.scriblers.native");
+        let preview = Session {
+            tabs: vec![Record {
+                id: 1,
+                name: "Preview".into(),
+                text: Rope::from_str("preview draft"),
+                ..Record::default()
+            }],
+            selected: 1,
+            dark: Some(false),
+            ..Session::default()
+        };
+        persist_at(&preview_root, &preview).unwrap();
+        let preview_manifest = fs::read(preview_root.join(MANIFEST)).unwrap();
+        let changed = directory.path().join("changed.txt");
+        let saved = directory.path().join("saved.txt");
+        fs::write(&changed, "original linked contents").unwrap();
+        fs::write(&saved, "saved linked contents").unwrap();
         let files = json!({
             "uuid-a": {"name": "Local", "content": "scratch"},
-            "uuid-b": {"name": "Changed", "path": "changed.txt", "content": "", "edited": true},
-            "uuid-c": {"name": "Saved", "path": "saved.txt", "edited": false}
+            "uuid-b": {"name": "Changed", "path": changed, "content": "", "edited": true},
+            "uuid-c": {"name": "Saved", "path": saved, "edited": false}
         });
         let order = json!({
             "selected": "uuid-a",
@@ -849,16 +901,67 @@ mod tests {
         fs::write(root.join("fileorder.json"), order.to_string()).unwrap();
         fs::write(root.join("settings.json"), settings.to_string()).unwrap();
 
-        let session = restore_legacy(root).unwrap();
+        let session = restore_app_data(&root).unwrap();
         assert_eq!(session.selected, 2);
-        assert_eq!(session.sidebar[0]["group"]["tabs"], json!(["2", "1"]));
+        assert_eq!(
+            session.sidebar[0]["group"],
+            json!({"id": "g", "name": "Work", "color": "Blue", "collapsed": true, "tabs": ["2", "1"]})
+        );
         assert_eq!(session.sidebar[1]["id"], "3");
         assert_eq!(session.dark, Some(true));
         assert!(!session.reopen);
         assert!(session.tabs[0].text.len_chars() == 0 && session.tabs[0].dirty);
+        assert_eq!(session.tabs[0].path.as_deref(), Some(changed.as_path()));
         assert_eq!(session.tabs[1].text, "scratch");
+        assert_eq!(session.tabs[2].path.as_deref(), Some(saved.as_path()));
         assert!(session.tabs[2].unloaded);
-        assert_eq!(fs::read_to_string(files_path).unwrap(), files.to_string());
+        assert_eq!(
+            fs::read_to_string(&changed).unwrap(),
+            "original linked contents"
+        );
+        assert_eq!(fs::read_to_string(&files_path).unwrap(), files.to_string());
+        assert_eq!(
+            fs::read_to_string(root.join("fileorder.json")).unwrap(),
+            order.to_string()
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("settings.json")).unwrap(),
+            settings.to_string()
+        );
+        assert_eq!(
+            fs::read(preview_root.join(MANIFEST)).unwrap(),
+            preview_manifest
+        );
+        let preview_session = restore_native(&preview_root).unwrap().unwrap();
+        assert_eq!(preview_session.tabs[0].text, "preview draft");
+
+        let production = root.join(NATIVE_PROFILE);
+        let manifest = fs::read(production.join(MANIFEST)).unwrap();
+        fs::write(files_path, "invalid JSON").unwrap();
+        let second_session = restore_app_data(&root).unwrap();
+        assert_eq!(second_session.tabs[1].text, "scratch");
+        assert_eq!(fs::read(production.join(MANIFEST)).unwrap(), manifest);
+    }
+
+    #[test]
+    fn failed_import_can_be_retried_and_an_existing_session_is_never_replaced() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let production = root.join(NATIVE_PROFILE);
+        let files = root.join("openFiles.json");
+        fs::write(&files, "invalid JSON").unwrap();
+        assert!(restore_app_data(root).is_err());
+        assert!(!production.join(MANIFEST).exists());
+        fs::write(
+            &files,
+            r#"{"draft":{"name":"Draft","content":"Recovered"}}"#,
+        )
+        .unwrap();
+        let imported = restore_app_data(root).unwrap();
+        assert_eq!(imported.tabs[0].text, "Recovered");
+
+        persist_session(&production, &Session::default(), true).unwrap();
+        assert_eq!(restore_app_data(root).unwrap().tabs[0].text, "Recovered");
     }
 
     #[cfg(any(unix, windows))]

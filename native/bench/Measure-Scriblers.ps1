@@ -21,7 +21,8 @@ $tauriHash = $null
 if ($Variant -ne 'Tauri') {
     if (!$NativeExe) { throw 'Supply the native release executable with -NativeExe.' }
     $NativeExe = (Resolve-Path -LiteralPath $NativeExe).ProviderPath
-    if ([IO.Path]::GetFileName($NativeExe) -ne 'scriblers-native.exe') {
+    if ([IO.Path]::GetFileName($NativeExe) -ne 'scriblers.exe' -or
+        ![Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($NativeExe)).Contains('SCRIBLERS_NATIVE_HOME')) {
         throw 'Supply the Scriblers Native release executable.'
     }
     $nativeHash = (Get-FileHash -LiteralPath $NativeExe).Hash

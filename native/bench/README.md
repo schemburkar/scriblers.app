@@ -14,7 +14,7 @@ try {
 }
 
 pwsh -NoProfile -File native/bench/Measure-Scriblers.ps1 `
-    -NativeExe native/target/release/scriblers-native.exe `
+    -NativeExe native/target/release/scriblers.exe `
     -TauriExe src-tauri/target-benchmark/release/scriblers.exe `
     -Trials 3 -LargeMiB 4 -IdleSeconds 15 -Actions 15
 ```

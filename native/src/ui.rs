@@ -12,7 +12,7 @@ impl App {
         use updates::State::*;
         match &self.update {
             Checking => {
-                ui.label("Checking for a signed native release…");
+                ui.label("Checking for updates…");
             }
             Downloading => {
                 ui.label("Downloading and verifying the installer…");
@@ -26,7 +26,7 @@ impl App {
                 }
             }
             Available(r) => {
-                ui.label(format!("Scriblers Native {} is available.", r.version));
+                ui.label(format!("Scriblers {} is available.", r.version));
                 if ui.button("Download update").clicked() {
                     let release = r.clone();
                     self.update = Downloading;
@@ -35,10 +35,10 @@ impl App {
             }
             _ => {
                 if let Failed(e) = &self.update {
-                    ui.label(format!("Native release channel unavailable. {e}"));
+                    ui.label(format!("Could not check for updates. {e}"));
                 }
                 if matches!(self.update, Current) {
-                    ui.label("You have the latest native version.");
+                    ui.label("You have the latest version.");
                 }
                 if ui.button("Check now").clicked() {
                     self.check_updates();

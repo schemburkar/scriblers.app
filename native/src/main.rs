@@ -10,6 +10,8 @@ mod sidebar;
 mod spell;
 mod storage;
 mod ui;
+#[cfg(windows)]
+mod unicode;
 mod updates;
 
 use editor::Editor;
@@ -25,6 +27,13 @@ use std::{
 use storage::{FileStamp, Record, Session};
 
 fn main() -> eframe::Result {
+    #[cfg(windows)]
+    // Match the installed shortcuts and the existing Tauri taskbar identity.
+    unsafe {
+        windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows_sys::w!(
+            "app.scriblers"
+        ));
+    }
     let files = std::env::args_os()
         .skip(1)
         .filter_map(|s| std::path::absolute(s).ok())
@@ -163,6 +172,7 @@ struct App {
     zoom: f32,
     dark: Option<bool>,
     wrap: bool,
+    reopen: bool,
     spell: bool,
     restoring: bool,
     restore_failed: bool,
@@ -238,7 +248,7 @@ impl App {
         if let Some(windows) = std::env::var_os("WINDIR") {
             let mut fonts = egui::FontDefinitions::default();
             let dir = PathBuf::from(windows).join("Fonts");
-            for name in ["Nirmala.ttf", "seguisym.ttf"] {
+            for name in ["Nirmala.ttc", "Nirmala.ttf", "seguisym.ttf"] {
                 if let Ok(bytes) = std::fs::read(dir.join(name)) {
                     fonts
                         .font_data
@@ -302,6 +312,7 @@ impl App {
             zoom: 100.,
             dark: None,
             wrap: false,
+            reopen: true,
             spell: cfg!(windows),
             restoring: true,
             restore_failed: false,
@@ -370,7 +381,7 @@ impl App {
             selected: self.selected,
             sidebar: self.sidebar.value(),
             dark: self.dark,
-            reopen: true,
+            reopen: self.reopen,
             zoom: self.zoom,
             wrap: self.wrap,
             spell: Some(self.spell),
@@ -400,6 +411,7 @@ impl App {
             self.theme(dark)
         }
         self.wrap = s.wrap;
+        self.reopen = s.reopen;
         self.spell = cfg!(windows) && s.spell.unwrap_or(true);
         if (5.0..=300.).contains(&s.zoom) {
             self.zoom = s.zoom;
@@ -443,7 +455,9 @@ impl App {
                 {
                     if self.install
                         && let updates::State::Ready(path) = &self.update
-                        && let Err(e) = std::process::Command::new(path).arg("/UPDATE").spawn()
+                        && let Err(e) = std::process::Command::new(path)
+                            .args(["/P", "/UPDATE", "/R"])
+                            .spawn()
                     {
                         self.update = updates::State::Failed(e.to_string());
                         self.quitting = false;
@@ -864,7 +878,7 @@ mod integration {
     }
     #[test]
     #[cfg(windows)]
-    fn fallback_detection_includes_editor_and_sidebar_text() {
+    fn sidebar_requests_fallback_fonts_and_editor_uses_directwrite() {
         let mut a = app();
         let render = |a: &mut App| {
             let mut required = false;
@@ -879,7 +893,9 @@ mod integration {
         assert!(render(&mut a));
         a.tabs[0].meta.name = "Untitled".into();
         frame(&mut a, vec![Input::Text("本文".into())]);
-        assert!(render(&mut a));
+        assert!(a.tabs[0].editor.has_shaped_run());
+        // Shaped editor text is already rasterized and needs no second font load.
+        assert!(!render(&mut a));
     }
 
     #[test]
