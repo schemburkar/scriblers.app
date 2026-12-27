@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File},
     path::PathBuf,
-    sync::mpsc,
+    sync::{Arc, OnceLock, mpsc},
     thread,
     time::Duration,
 };
@@ -10,7 +10,10 @@ type Instance = (File, mpsc::Receiver<Vec<PathBuf>>);
 
 // A profile lock protects the draft manifest. A second launch publishes its
 // absolute paths by atomic rename and exits, including launches with no paths.
-pub fn start(files: Vec<PathBuf>) -> Result<Option<Instance>, String> {
+pub fn start(
+    files: Vec<PathBuf>,
+    wake: Arc<OnceLock<eframe::egui::Context>>,
+) -> Result<Option<Instance>, String> {
     let dir = crate::storage::root()?.join("inbox");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let lock = File::options()
@@ -44,9 +47,13 @@ pub fn start(files: Vec<PathBuf>) -> Result<Option<Instance>, String> {
                         && let Ok(bytes) = fs::read(&p)
                         && let Ok(paths) = serde_json::from_slice::<Vec<PathBuf>>(&bytes)
                         && fs::remove_file(p).is_ok()
-                        && tx.send(paths).is_err()
                     {
-                        return;
+                        if tx.send(paths).is_err() {
+                            return;
+                        }
+                        if let Some(ctx) = wake.get() {
+                            ctx.request_repaint();
+                        }
                     }
                 }
             }

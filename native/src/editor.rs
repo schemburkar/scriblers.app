@@ -1545,7 +1545,16 @@ impl Editor {
             });
         }
         if response.has_focus() {
-            let caret_rect = Rect::from_min_size(caret_pos, egui::vec2(1.0, height));
+            // Keep a stable ascender-to-baseline span even after punctuation or a descender.
+            // The line box includes extra leading below the baseline on Windows.
+            let reference = painter.layout_no_wrap("h".into(), font.clone(), text_color);
+            let ink = reference.mesh_bounds;
+            let mut caret_rect = Rect::from_min_size(caret_pos, egui::vec2(1.0, height));
+            if ink.is_positive() && ink.is_finite() {
+                let padding = snap((font.size * 0.14).max(1.));
+                caret_rect.min.y = snap(caret_pos.y + ink.top() - padding);
+                caret_rect.max.y = snap(caret_pos.y + ink.bottom() + padding);
+            }
             ui.output_mut(|output| {
                 output.ime = Some(egui::output::IMEOutput {
                     rect: viewport,
@@ -1563,7 +1572,7 @@ impl Editor {
                 }
                 if !self.preedit.is_empty() {
                     let bounds = painter.text(
-                        caret_rect.min,
+                        caret_pos,
                         Align2::LEFT_TOP,
                         &self.preedit,
                         font.clone(),

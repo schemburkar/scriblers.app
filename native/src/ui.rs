@@ -349,7 +349,6 @@ impl eframe::App for App {
 }
 impl App {
     pub(super) fn draw(&mut self, ctx: &egui::Context) {
-        ctx.request_repaint_after(Duration::from_millis(350));
         if ctx.input(|i| i.viewport().close_requested()) && !self.closed && !self.restore_failed {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.quitting = true;
@@ -375,8 +374,12 @@ impl App {
             self.flush();
             return;
         }
-        if self.check_at.is_some_and(|at| Instant::now() >= at) {
-            self.check_updates()
+        if let Some(at) = self.check_at {
+            if let Some(delay) = at.checked_duration_since(Instant::now()) {
+                ctx.request_repaint_after(delay);
+            } else {
+                self.check_updates()
+            }
         }
         while let Ok(paths) = self.inbox.try_recv() {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));

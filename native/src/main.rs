@@ -28,7 +28,8 @@ fn main() -> eframe::Result {
         .skip(1)
         .filter_map(|s| std::path::absolute(s).ok())
         .collect();
-    let (_lock, inbox) = match instance::start(files) {
+    let wake = std::sync::Arc::new(std::sync::OnceLock::new());
+    let (_lock, inbox) = match instance::start(files, wake.clone()) {
         Ok(Some(pair)) => pair,
         Ok(None) => return Ok(()),
         Err(e) => {
@@ -54,6 +55,7 @@ fn main() -> eframe::Result {
         "Scriblers",
         options,
         Box::new(move |cc| {
+            let _ = wake.set(cc.egui_ctx.clone());
             #[cfg(windows)]
             appearance::enable_shadow(cc);
             Ok(Box::new(App::new(cc.egui_ctx.clone(), inbox)))
@@ -846,6 +848,44 @@ mod integration {
         let e = &a.tab(id).unwrap().editor;
         assert_eq!((e.anchor, e.cursor), (7, 12));
     }
+    #[test]
+    fn caret_tracks_ascenders_without_moving_after_descenders_or_punctuation() {
+        let mut a = app();
+        App::configure_fonts(&a.ctx);
+        let mut span = None;
+        for ch in ["h", "g", "e", "."] {
+            let output = a.ctx.clone().run(
+                RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1100., 700.),
+                    )),
+                    events: vec![Input::Text(ch.into())],
+                    ..Default::default()
+                },
+                |ctx| a.draw(ctx),
+            );
+            let caret = output.platform_output.ime.unwrap().cursor_rect;
+            if let Some(previous) = span {
+                assert_eq!(caret.y_range(), previous);
+            } else {
+                let glyph = output
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == "h" => {
+                            Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()))
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!((caret.center().y - glyph.center().y).abs() <= 0.5);
+                assert!(caret.height() > glyph.height());
+                span = Some(caret.y_range());
+            }
+        }
+    }
+
     #[test]
     fn wrapped_rows_leave_room_for_the_caret_across_zoom_and_dpi() {
         let mut a = app();
